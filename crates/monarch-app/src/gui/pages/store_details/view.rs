@@ -6,7 +6,9 @@ use iced::{
 use tracing::error;
 
 use crate::gui::{
-    components::common::{icon_button, secondary_button, store_button},
+    components::common::{
+        artwork_background::artwork_backdrop, icon_button, secondary_button, store_button,
+    },
     pages::store_details::{Message, StoreDetailsPage},
     resources::ARROW_BACK,
     show_error,
@@ -23,35 +25,33 @@ impl StoreDetailsPage {
         match self.game.as_ref().unwrap().read() {
             Ok(game) => {
                 // Determine background image with fallback logic
-                let background_image = if self.artwork_loaded && !game.artwork_path.is_empty() {
-                    container(
-                        image(game.artwork_path.clone())
-                            .width(Length::Fill)
-                            .height(800)
-                            .content_fit(iced::ContentFit::Cover),
-                    )
-                } else if !game.cover_path.is_empty() {
-                    container(
-                        image(game.cover_path.clone())
+                let background_image: Element<'_, Message> =
+                    if self.artwork_loaded && !game.artwork_path.is_empty() {
+                        artwork_backdrop(&game.artwork_path)
+                    } else if !game.cover_path.is_empty() {
+                        container(
+                            image(game.cover_path.clone())
+                                .width(Length::Fill)
+                                .height(Length::Fill)
+                                .content_fit(iced::ContentFit::Cover),
+                        )
+                        .into()
+                    } else {
+                        // Fallback to dark gradient
+                        container(text(""))
                             .width(Length::Fill)
                             .height(Length::Fill)
-                            .content_fit(iced::ContentFit::Cover),
-                    )
-                } else {
-                    // Fallback to dark gradient
-                    container(text(""))
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .style(|_theme: &Theme| container::Style {
-                            background: Some(
-                                iced::gradient::Linear::new(iced::Radians(0.0))
-                                    .add_stop(0.0, Color::from_rgb8(20, 20, 30))
-                                    .add_stop(1.0, Color::from_rgb8(10, 10, 15))
-                                    .into(),
-                            ),
-                            ..Default::default()
-                        })
-                };
+                            .style(|_theme: &Theme| container::Style {
+                                background: Some(
+                                    iced::gradient::Linear::new(iced::Radians(0.0))
+                                        .add_stop(0.0, Color::from_rgb8(20, 20, 30))
+                                        .add_stop(1.0, Color::from_rgb8(10, 10, 15))
+                                        .into(),
+                                ),
+                                ..Default::default()
+                            })
+                            .into()
+                    };
 
                 // Dark overlay for readability
                 let overlay = container(column![])

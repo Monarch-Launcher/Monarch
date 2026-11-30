@@ -110,10 +110,15 @@ impl GameCardContainer {
 
     pub fn view(&self, interactive: bool) -> Element<'_, GameCardMessage> {
         iced::widget::responsive(move |size| {
-            // Calculate how many games can fit in the available width
-            // base_width (240) + spacing (30) + some margin
-            let card_width = 240.0 + 20.0;
-            let games_per_row = (size.width / card_width).floor().max(1.0) as usize;
+            // A card occupies its cover width plus 20px of hover padding, and
+            // cards in a row are separated by `ROW_SPACING`. Both have to be
+            // taken into account when deciding how many cards fit, otherwise
+            // the last card in a row overflows and gets clipped.
+            const CARD_WIDTH: f32 = 240.0 + 20.0;
+            const ROW_SPACING: f32 = 10.0;
+
+            let games_per_row =
+                (((size.width + ROW_SPACING) / (CARD_WIDTH + ROW_SPACING)).floor() as usize).max(1);
 
             let mut games_column = column![].spacing(10).align_x(alignment::Horizontal::Left);
 
@@ -155,7 +160,7 @@ impl GameCardContainer {
                 );
 
                 for chunk in installed_games.chunks(games_per_row) {
-                    let mut row = row![].spacing(10);
+                    let mut row = row![].spacing(ROW_SPACING);
                     for game in chunk {
                         row = row.push(game.view(interactive));
                     }
@@ -176,7 +181,7 @@ impl GameCardContainer {
                 );
 
                 for chunk in uninstalled_games.chunks(games_per_row) {
-                    let mut row = row![].spacing(10);
+                    let mut row = row![].spacing(ROW_SPACING);
                     for game in chunk {
                         row = row.push(game.view(interactive));
                     }
