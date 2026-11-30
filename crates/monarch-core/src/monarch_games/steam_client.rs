@@ -320,7 +320,18 @@ pub async fn get_library(settings_handle: Arc<RwLock<Settings>>) -> Vec<MonarchG
 
 /// Attempts to launch Steam Client game.
 pub fn launch_client_game(game: &MonarchGame) -> Result<()> {
-    let command: String = format!("steam://rungameid/{}", &game.get_store_id());
+    let id = game.get_store_id();
+    let args = game
+        .launch_args
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "No executable (launches via external launcher)");
+
+    let command: String = if let Some(args) = args {
+        format!("steam://run/{id}//{args}/")
+    } else {
+        format!("steam://rungameid/{id}")
+    };
     steam::run_command(&command).with_context(|| "steam_client::launch_game() -> ")
 }
 

@@ -96,7 +96,15 @@ impl StoreType for MonarchClient {
         state_handle: Arc<RwLock<MonarchState>>,
         game: &MonarchGame,
     ) -> Result<()> {
-        game.launch(state_handle).await
+        #[cfg(target_os = "linux")]
+        {
+            super::linux::umu::umu_run(game, state_handle).await
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (state_handle, game);
+            Ok(())
+        }
     }
 }
 
@@ -587,6 +595,8 @@ pub async fn get_game_properties(
                             }
                         }
                     }
+
+                    properties = props;
                 }
                 Err(e) => {
                     bail!("monarch_client::get_game_properties() Failed to get path to Steams libraryfolders.vdf! | Err: {e}");

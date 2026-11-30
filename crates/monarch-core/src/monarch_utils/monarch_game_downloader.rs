@@ -538,7 +538,10 @@ async fn add_installed_game_to_library(
             Some(install_dir.join(&launch_exe).to_string_lossy().to_string());
     }
     if !launch_command.is_empty() {
-        installed.launch_args = Some(launch_command);
+        installed
+            .properties
+            .other
+            .insert("egs_manifest_launch_command".to_string(), launch_command);
     }
 
     let mut game_exists: bool = false;

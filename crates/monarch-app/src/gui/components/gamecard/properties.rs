@@ -12,7 +12,8 @@ use tracing::error;
 
 use crate::gui::{show_error, styles};
 use monarch_core::monarch_games::commands::{
-    get_executables, proton_versions, update_game_properties, view_launch_command,
+    get_executables, proton_versions, regenerate_launch_command,
+    sync_compat_opts_from_launch_command, update_game_properties, view_launch_command,
 };
 use monarch_core::monarch_games::monarchgame::MonarchGame;
 use monarch_core::monarch_utils::monarch_vdf::ProtonVersion;
@@ -26,10 +27,8 @@ pub enum Message {
     ExecutableSelected(String),
     ExecutableHovered(String),
     CompatibilitySelected(ProtonVersion),
-    /// Game specific launch args appended at the end of the launch command.
-    GameArgsChanged(String),
-    /// Env args prepended at the front of the launch command.
-    EnvArgsChanged(String),
+    /// User edited the launch command directly.
+    LaunchCommandChanged(String),
     /// Open the Proton/Wine options page.
     OpenCompatOpts,
     /// Leave the Proton/Wine options page and return to launch options.
@@ -59,15 +58,7 @@ pub struct PropertiesModal {
     compatibility_layers: combo_box::State<ProtonVersion>,
     selected_compatibility: Option<ProtonVersion>,
 
-    /// Launch args appended at the end of the launch command. For Steam
-    /// games this matches whatever comes after %command%.
-    game_args: String,
-
-    /// Env args prepended at the front of the launch command, e.g.
-    /// "PROTON_ENABLE_WAYLAND=1 ...".
-    env_args: String,
-
-    /// The generated (read-only) launch command shown on the main page.
+    /// The editable launch command shown on the main page.
     launch_command: String,
 
     /// Whether the executables have finished loading in the background.
@@ -92,11 +83,9 @@ impl PropertiesModal {
         state_handle: Arc<RwLock<MonarchState>>,
         game: Arc<RwLock<MonarchGame>>,
     ) -> (Self, Task<Message>) {
-        let (game_args, env_args, current_executable, current_compat, compat_opts_opt) = {
+        let (current_executable, current_compat, compat_opts_opt) = {
             let game_lock = game.read().unwrap();
             (
-                game_lock.launch_args.clone(),
-                game_lock.env_args.clone(),
                 game_lock.executable_path.clone(),
                 game_lock.compatibility.clone(),
                 game_lock.compatibility_opts.clone(),
@@ -132,8 +121,6 @@ impl PropertiesModal {
 
             compatibility_layers: combo_box::State::new(compat_list),
             selected_compatibility: selected_compat,
-            game_args: game_args.unwrap_or_default(),
-            env_args: env_args.unwrap_or_default(),
             launch_command: String::new(),
 
             executables_loaded: false,
@@ -183,6 +170,20 @@ impl PropertiesModal {
         )
     }
 
+    fn refresh_launch_command_in_memory(&mut self) {
+        let compat_path = self
+            .selected_compatibility
+            .as_ref()
+            .map(|c| c.path.as_str());
+        let opts = self.compat_opts.borrow().clone();
+        self.launch_command = regenerate_launch_command(
+            self.selected_executable.as_deref(),
+            compat_path,
+            &opts,
+            &self.launch_command,
+        );
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ExecutablesLoaded(exes) => {
@@ -203,28 +204,8 @@ impl PropertiesModal {
             Message::ExecutableSelected(exe) => {
                 self.selected_executable = if exe == "None" { None } else { Some(exe) };
                 self.hovered_executable = None;
-
-                let game_handle_clone = self.game.clone();
-                let state_handle_clone = self.app_state.clone();
-                let exe: String = self.selected_executable.clone().unwrap_or("".to_string());
-
-                Task::perform(
-                    async move {
-                        view_launch_command(
-                            game_handle_clone.clone(),
-                            state_handle_clone.clone(),
-                            exe.as_str(),
-                        )
-                        .await
-                    },
-                    |res| match res {
-                        Ok(command) => Message::LaunchCommandGenerated(command),
-                        Err(e) => {
-                            show_error(e);
-                            Message::Cancel
-                        }
-                    },
-                )
+                self.refresh_launch_command_in_memory();
+                Task::none()
             }
             Message::ExecutableHovered(exe) => {
                 self.hovered_executable = Some(exe);
@@ -232,14 +213,15 @@ impl PropertiesModal {
             }
             Message::CompatibilitySelected(version) => {
                 self.selected_compatibility = Some(version);
+                self.refresh_launch_command_in_memory();
                 Task::none()
             }
-            Message::GameArgsChanged(args) => {
-                self.game_args = args;
-                Task::none()
-            }
-            Message::EnvArgsChanged(args) => {
-                self.env_args = args;
+            Message::LaunchCommandChanged(cmd) => {
+                self.launch_command = cmd;
+                sync_compat_opts_from_launch_command(
+                    &self.launch_command,
+                    &mut self.compat_opts.borrow_mut(),
+                );
                 Task::none()
             }
             Message::OpenCompatOpts => {
@@ -250,9 +232,16 @@ impl PropertiesModal {
                 self.show_compat_opts = false;
                 Task::none()
             }
-            Message::CompatOptsChanged => Task::none(),
+            Message::CompatOptsChanged => {
+                self.refresh_launch_command_in_memory();
+                Task::none()
+            }
             Message::LaunchCommandGenerated(command) => {
                 self.launch_command = command;
+                sync_compat_opts_from_launch_command(
+                    &self.launch_command,
+                    &mut self.compat_opts.borrow_mut(),
+                );
                 Task::none()
             }
             Message::Tick => {
@@ -262,13 +251,17 @@ impl PropertiesModal {
                 Task::none()
             }
             Message::SaveCompatOpts => {
-                let mut game_exe: String = String::new();
+                self.refresh_launch_command_in_memory();
+
                 match self.game.write() {
                     Ok(mut game) => {
                         game.compatibility_opts = Some(self.compat_opts.borrow().clone());
-                        if let Some(path) = &game.executable_path {
-                            game_exe = path.clone();
-                        }
+                        game.launch_args = if self.launch_command.trim().is_empty() {
+                            None
+                        } else {
+                            Some(self.launch_command.trim().to_string())
+                        };
+                        game.env_args = None;
                     }
                     Err(e) => {
                         error!("Failed to acquire read lock on PropertiesModal::game! | Err: {e}");
@@ -279,69 +272,41 @@ impl PropertiesModal {
 
                 let state_handle_clone = self.app_state.clone();
                 let game_handle_clone = self.game.clone();
-                let state_handle_clone2 = self.app_state.clone();
-                let game_handle_clone2 = self.game.clone();
 
-                Task::batch(vec![
-                    Task::perform(
-                        async move {
-                            view_launch_command(
-                                game_handle_clone.clone(),
-                                state_handle_clone.clone(),
-                                game_exe.as_str(),
-                            )
-                            .await
-                        },
-                        |res| match res {
-                            Ok(command) => Message::LaunchCommandGenerated(command),
-                            Err(e) => {
-                                show_error(e);
-                                Message::Cancel
-                            }
-                        },
-                    ),
-                    Task::perform(
-                        async move {
-                            update_game_properties(
-                                state_handle_clone2.clone(),
-                                game_handle_clone2.clone(),
-                            )
-                            .await
-                        },
-                        |res| {
-                            if let Err(e) = res {
-                                show_error(e);
-                            }
-                            Message::CompatOptsBack
-                        },
-                    ),
-                ])
+                Task::perform(
+                    async move {
+                        update_game_properties(
+                            state_handle_clone.clone(),
+                            game_handle_clone.clone(),
+                        )
+                        .await
+                    },
+                    |res| {
+                        if let Err(e) = res {
+                            show_error(e);
+                        }
+                        Message::CompatOptsBack
+                    },
+                )
             }
             Message::Save => {
-                let mut game_exe: String = String::new();
                 match self.game.write() {
                     Ok(mut game) => {
                         game.executable_path = self.selected_executable.clone();
-                        if let Some(path) = &self.selected_executable {
-                            game_exe = path.clone();
-                        }
 
                         match &self.selected_compatibility {
                             Some(compat) => game.compatibility = Some(compat.path.clone()),
                             None => game.compatibility = None,
                         }
 
-                        game.launch_args = if self.game_args.trim().is_empty() {
-                            None
-                        } else {
-                            Some(self.game_args.trim().to_string())
-                        };
+                        game.compatibility_opts = Some(self.compat_opts.borrow().clone());
 
-                        game.env_args = if self.env_args.trim().is_empty() {
+                        game.launch_args = if self.launch_command.trim().is_empty() {
                             None
                         } else {
-                            Some(self.env_args.trim().to_string())
+                            Some(self.launch_command.trim().to_string())
                         };
+                        game.env_args = None;
                     }
                     Err(e) => {
                         error!("Failed to acquire read lock on PropertiesModal::game! | Err: {e}");
@@ -352,43 +317,22 @@ impl PropertiesModal {
 
                 let state_handle_clone = self.app_state.clone();
                 let game_handle_clone = self.game.clone();
-                let state_handle_clone2 = self.app_state.clone();
-                let game_handle_clone2 = self.game.clone();
 
-                Task::batch(vec![
-                    Task::perform(
-                        async move {
-                            view_launch_command(
-                                game_handle_clone.clone(),
-                                state_handle_clone.clone(),
-                                game_exe.as_str(),
-                            )
-                            .await
-                        },
-                        |res| match res {
-                            Ok(command) => Message::LaunchCommandGenerated(command),
-                            Err(e) => {
-                                show_error(e);
-                                Message::Cancel
-                            }
-                        },
-                    ),
-                    Task::perform(
-                        async move {
-                            update_game_properties(
-                                state_handle_clone2.clone(),
-                                game_handle_clone2.clone(),
-                            )
-                            .await
-                        },
-                        |res| {
-                            if let Err(e) = res {
-                                show_error(e);
-                            }
-                            Message::CompatOptsBack
-                        },
-                    ),
-                ])
+                Task::perform(
+                    async move {
+                        update_game_properties(
+                            state_handle_clone.clone(),
+                            game_handle_clone.clone(),
+                        )
+                        .await
+                    },
+                    |res| {
+                        if let Err(e) = res {
+                            show_error(e);
+                        }
+                        Message::CompatOptsBack
+                    },
+                )
             }
             Message::Cancel => Task::none(),
         }
@@ -457,18 +401,12 @@ impl PropertiesModal {
         )
         .width(Length::Fill);
 
-        // Read-only display of the launch command Monarch generates (from the
-        // compatibility options, env args and game args).
+        // Editable launch command generated by Monarch (from the compatibility
+        // options and any user-added arguments).
         let launch_command_display: iced::widget::TextInput<'_, Message> =
-            text_input("Launch Command", &self.launch_command).padding(10);
-
-        let game_args_input = text_input("Game Specific Launch Args", &self.game_args)
-            .on_input(Message::GameArgsChanged)
-            .padding(10);
-
-        let env_args_input = text_input("Env Args", &self.env_args)
-            .on_input(Message::EnvArgsChanged)
-            .padding(10);
+            text_input("Launch Command", &self.launch_command)
+                .on_input(Message::LaunchCommandChanged)
+                .padding(10);
 
         // Only display the compatibility options to Linux users
         #[cfg(target_os = "linux")]
@@ -499,18 +437,6 @@ impl PropertiesModal {
                     .size(12)
                     .color(Color::from_rgb8(140, 140, 140)),
                 launch_command_display,
-                Space::new().height(Length::Fixed(10.0)),
-                text("Game Specific Launch Args").size(18),
-                text("Launch arguments appended at the end of the launch command. For Steam games this is whatever comes after %command%.")
-                    .size(12)
-                    .color(Color::from_rgb8(140, 140, 140)),
-                game_args_input,
-                Space::new().height(Length::Fixed(10.0)),
-                text("Env Args").size(18),
-                text("Environment arguments prepended to the front of the launch command.")
-                    .size(12)
-                    .color(Color::from_rgb8(140, 140, 140)),
-                env_args_input,
             ]
             .spacing(10)
             .into()
@@ -524,23 +450,11 @@ impl PropertiesModal {
                 hovered_path,
                 executables_row,
                 Space::new().height(Length::Fixed(10.0)),
-text("Launch Command").size(18),
+                text("Launch Command").size(18),
                 text("This is a simplified launch command. Monarch performs some more steps under the hood.")
                     .size(12)
                     .color(Color::from_rgb8(140, 140, 140)),
                 launch_command_display,
-                Space::new().height(Length::Fixed(10.0)),
-                text("Game Specific Launch Args").size(18),
-                text("Launch arguments appended at the end of the launch command.")
-                    .size(12)
-                    .color(Color::from_rgb8(140, 140, 140)),
-                game_args_input,
-                Space::new().height(Length::Fixed(10.0)),
-                text("Env Args").size(18),
-                text("Environment arguments prepended to the front of the launch command.")
-                    .size(12)
-                    .color(Color::from_rgb8(140, 140, 140)),
-                env_args_input,
             ]
             .spacing(10)
             .into()
@@ -679,28 +593,28 @@ text("Launch Command").size(18),
             ),
             compat_flag_row(
                 "PROTON_USE_ESYNC",
-                "Disable futex-based synchronization (ESync).",
+                "Enable eventfd-based synchronization (ESync).",
                 o.proton_use_esync,
                 |on| {
-                    self.compat_opts.borrow_mut().proton_no_esync = on;
+                    self.compat_opts.borrow_mut().proton_use_esync = on;
                     Message::CompatOptsChanged
                 }
             ),
             compat_flag_row(
                 "PROTON_USE_FSYNC",
-                "Disable futex-based synchronization (FSync).",
+                "Enable futex-based synchronization (FSync).",
                 o.proton_use_fsync,
                 |on| {
-                    self.compat_opts.borrow_mut().proton_no_fsync = on;
+                    self.compat_opts.borrow_mut().proton_use_fsync = on;
                     Message::CompatOptsChanged
                 }
             ),
             compat_flag_row(
                 "PROTON_USE_NTSYNC",
-                "Disable NTSync.",
+                "Enable NTSync.",
                 o.proton_use_ntsync,
                 |on| {
-                    self.compat_opts.borrow_mut().proton_no_ntsync = on;
+                    self.compat_opts.borrow_mut().proton_use_ntsync = on;
                     Message::CompatOptsChanged
                 }
             ),
@@ -785,16 +699,6 @@ text("Launch Command").size(18),
                     Message::CompatOptsChanged
                 }
             ),
-            compat_input_row(
-                "Misc Args",
-                "Any arbitrary args, e.g. PROTON_LOG=1.",
-                "e.g. PROTON_LOG=1",
-                &o.proton_args,
-                |v| {
-                    self.compat_opts.borrow_mut().proton_args = v;
-                    Message::CompatOptsChanged
-                }
-            ),
         ]
         .spacing(12)
         .into()
@@ -861,16 +765,6 @@ text("Launch Command").size(18),
                     Message::CompatOptsChanged
                 }
             ),
-            compat_input_row(
-                "Misc Args",
-                "Any arbitrary args, e.g. WINEDEBUG=-all.",
-                "e.g. WINEDEBUG=-all",
-                &o.wine_args,
-                |v| {
-                    self.compat_opts.borrow_mut().wine_args = v;
-                    Message::CompatOptsChanged
-                }
-            ),
         ]
         .spacing(12)
         .into()
@@ -890,16 +784,6 @@ text("Launch Command").size(18),
                     Message::CompatOptsChanged
                 }
             ),
-            compat_input_row(
-                "Misc Args",
-                "Any arbitrary args. KEY=VALUE tokens become environment variables, other tokens are appended to the command.",
-                "e.g. DXVK_LOG_LEVEL=info",
-                &o.dxvk_args,
-                |v| {
-                    self.compat_opts.borrow_mut().dxvk_args = v;
-                    Message::CompatOptsChanged
-                }
-            ),
         ]
         .spacing(12)
         .into()
@@ -916,16 +800,6 @@ text("Launch Command").size(18),
                 o.gamemoderun,
                 |on| {
                     self.compat_opts.borrow_mut().gamemoderun = on;
-                    Message::CompatOptsChanged
-                }
-            ),
-            compat_input_row(
-                "Misc Args",
-                "Any arbitrary args passed to the gamemoderun wrapper.",
-                "e.g. -a 300",
-                &o.gamemode_args,
-                |v| {
-                    self.compat_opts.borrow_mut().gamemode_args = v;
                     Message::CompatOptsChanged
                 }
             ),
@@ -986,16 +860,6 @@ text("Launch Command").size(18),
                     Message::CompatOptsChanged
                 }
             ),
-            compat_input_row(
-                "Misc Args",
-                "Any arbitrary args passed to Gamescope, e.g. -F or -O 0x... .",
-                "e.g. --fullscreen",
-                &o.gamescope_args,
-                |v| {
-                    self.compat_opts.borrow_mut().gamescope_args = v;
-                    Message::CompatOptsChanged
-                }
-            ),
         ]
         .spacing(12)
         .into()
@@ -1041,16 +905,6 @@ text("Launch Command").size(18),
                 o.mango_hud,
                 |on| {
                     self.compat_opts.borrow_mut().mango_hud = on;
-                    Message::CompatOptsChanged
-                }
-            ),
-            compat_input_row(
-                "Misc Args",
-                "Any arbitrary args, e.g. MANGOHUD_CONFIG=fps,cpu,gpu.",
-                "e.g. MANGOHUD_CONFIG=fps,cpu",
-                &o.misc_args,
-                |v| {
-                    self.compat_opts.borrow_mut().misc_args = v;
                     Message::CompatOptsChanged
                 }
             ),

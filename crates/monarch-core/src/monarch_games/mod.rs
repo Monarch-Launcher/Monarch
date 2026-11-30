@@ -20,7 +20,7 @@ pub mod macos;
 pub mod linux;
 
 pub struct LaunchCommand {
-    command: String,
-    work_dir: String,
-    env: HashMap<String, String>,
+    pub command: String,
+    pub work_dir: String,
+    pub env: HashMap<String, String>,
 }

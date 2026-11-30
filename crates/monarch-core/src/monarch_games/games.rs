@@ -34,7 +34,6 @@ pub trait SearchResult: Send + Sync {
 pub struct CompatOptions {
     // Gamemode
     pub gamemoderun: bool,
-    pub gamemode_args: String,
 
     // Gamescope
     pub gamescope_enable: bool,
@@ -45,14 +44,11 @@ pub struct CompatOptions {
     pub gamescope_expose_wayland: bool,
     pub gamescope_vrr: bool,
     pub gamescope_force_grab_cursor: bool,
-    pub gamescope_args: String,
 
     // Misc
     pub mango_hud: bool,
-    pub misc_args: String,
 
     // Proton
-    pub proton_args: String,
     pub proton_use_wined3d: bool,
     pub proton_no_d3d12: bool,
     pub proton_no_d3d11: bool,
@@ -73,7 +69,6 @@ pub struct CompatOptions {
     // Wine
     pub wine_prefix: String,
     pub wine_dll_overrides: String,
-    pub wine_args: String,
     pub wine_esync: bool,
     pub wine_fsync: bool,
     pub wine_fullscreen_fsr: bool,
@@ -81,5 +76,4 @@ pub struct CompatOptions {
 
     // DXVK
     pub dxvk_hud: bool,
-    pub dxvk_args: String,
 }

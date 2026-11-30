@@ -969,7 +969,7 @@ pub fn remove_steamcmd(settings_handle: Arc<RwLock<Settings>>) -> Result<(), Str
 /// when launching a game.
 pub async fn view_launch_command(
     game_handle: Arc<RwLock<MonarchGame>>,
-    state_handle: Arc<RwLock<MonarchState>>,
+    _state_handle: Arc<RwLock<MonarchState>>,
     executable_path: &str,
 ) -> Result<String, String> {
     let game = match game_handle.read() {
@@ -980,19 +980,30 @@ pub async fn view_launch_command(
         }
     };
 
-    if game.executable_path.is_none() {
+    let exe_str = if !executable_path.trim().is_empty() {
+        executable_path.trim().to_string()
+    } else if let Some(ref saved_exe) = game.executable_path {
+        saved_exe.trim().to_string()
+    } else {
+        String::new()
+    };
+
+    if exe_str.is_empty() {
+        if let Some(args) = game.launch_args.as_deref() {
+            let trimmed = args.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_string());
+            }
+        }
         error!("monarch_games::commands::view_launch_command() executable_path is None!");
-        return Ok(String::from(
-            "No executable (launches via external launcher)",
-        ));
+        return Ok(String::from(""));
     }
 
     #[cfg(target_os = "linux")]
-    let exe_name: String = PathBuf::from(executable_path)
+    let exe_name: String = PathBuf::from(&exe_str)
         .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .to_string();
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or(exe_str);
 
     // Dirty solution for displaying launch arg on windows
     // TODO: Fix it properly later
@@ -1015,31 +1026,64 @@ pub async fn view_launch_command(
 
     #[cfg(target_os = "linux")]
     {
-        use crate::monarch_games::LaunchCommand;
-
-        let launch_command: LaunchCommand =
-            match umu::generate_launch_command(&game, state_handle, Some(&exe_name)).await {
-                Ok(command) => command,
-                Err(e) => {
-                    error!(
-                        "monarch_games::commands::view_launch_command() -> {}",
-                        e.chain().map(|e| e.to_string()).collect::<String>()
-                    );
-                    return Err(format!(
-                        "Failed to generate launch command for: {}",
-                        game.name
-                    ));
-                }
-            };
-
-        Ok(format!(
-            "{}{}",
-            launch_command
-                .env
-                .iter()
-                .map(|(k, v)| format!(r#"{}="{}" "#, k, v))
-                .collect::<String>(),
-            launch_command.command,
+        Ok(umu::build_launch_command_string(
+            &exe_name,
+            game.compatibility.as_deref(),
+            game.compatibility_opts.as_ref(),
+            game.launch_args.as_deref(),
+            game.env_args.as_deref(),
         ))
+    }
+}
+
+/// Regenerate a launch command string in-place when compatibility options,
+/// compatibility layer, or executable selection change, while preserving
+/// unknown user arguments.
+pub fn regenerate_launch_command(
+    executable_path: Option<&str>,
+    compatibility: Option<&str>,
+    compat_opts: &crate::monarch_games::games::CompatOptions,
+    existing_command: &str,
+) -> String {
+    let exe_name = executable_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| {
+            PathBuf::from(s)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
+
+    #[cfg(target_os = "linux")]
+    {
+        umu::build_launch_command_string(
+            &exe_name,
+            compatibility,
+            Some(compat_opts),
+            Some(existing_command),
+            None,
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (exe_name, compatibility, compat_opts);
+        existing_command.to_string()
+    }
+}
+
+/// Sync known flags in an edited launch command string back into `CompatOptions`.
+pub fn sync_compat_opts_from_launch_command(
+    launch_command: &str,
+    compat_opts: &mut crate::monarch_games::games::CompatOptions,
+) {
+    #[cfg(target_os = "linux")]
+    {
+        umu::sync_compat_options_from_command(launch_command, compat_opts);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (launch_command, compat_opts);
     }
 }

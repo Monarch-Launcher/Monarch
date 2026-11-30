@@ -264,12 +264,8 @@ impl GameDetailsPage {
                                         game.compatibility.as_ref().unwrap_or(&format!("")).clone()
                                     ),
                                     property_item(
-                                        "Launch Args".to_string(),
+                                        "Launch Command".to_string(),
                                         game.launch_args.as_ref().unwrap_or(&format!("")).clone()
-                                    ),
-                                    property_item(
-                                        "Env Args".to_string(),
-                                        game.env_args.as_ref().unwrap_or(&format!("")).clone()
                                     ),
                                 ]
                                 .spacing(16)
