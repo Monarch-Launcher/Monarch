@@ -9,7 +9,7 @@
  * more platforms needs ands quirks.
  */
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use sqlx::SqlitePool;
 use std::any::Any;
 use std::fmt::Debug;
@@ -80,7 +80,7 @@ impl DownloadJob {
             name: folder_name,
             game_id: game.id.clone(),
             path: PathBuf::from(options.folder),
-            store: options.store.clone(),
+            store: options.store.to_string(),
             os: options.os.clone(),
             manifest: Arc::new(manifest),
             game,
@@ -538,7 +538,10 @@ async fn add_installed_game_to_library(
             Some(install_dir.join(&launch_exe).to_string_lossy().to_string());
     }
     if !launch_command.is_empty() {
-        installed.launch_args = Some(launch_command);
+        installed
+            .properties
+            .other
+            .insert("egs_manifest_launch_command".to_string(), launch_command);
     }
 
     let mut game_exists: bool = false;
@@ -774,8 +777,12 @@ impl DownloadHandler for EgsDownloadHandler {
                             report.install_bytes,
                             state_handle,
                         )
-                        .await {
-                            error!("EgsDownloadHandler::download() -> {}", e.chain().map(|e| e.to_string()).collect::<String>());
+                        .await
+                        {
+                            error!(
+                                "EgsDownloadHandler::download() -> {}",
+                                e.chain().map(|e| e.to_string()).collect::<String>()
+                            );
                         }
 
                         publish_current_status(

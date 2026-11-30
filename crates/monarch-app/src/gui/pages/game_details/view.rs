@@ -7,7 +7,9 @@ use iced::{
 use tracing::error;
 
 use crate::gui::{
-    components::common::{download_button, icon_button, launch_button},
+    components::common::{
+        artwork_background::artwork_backdrop, download_button, icon_button, launch_button,
+    },
     pages::game_details::{GameDetailsPage, Message},
     resources::{ARROW_BACK, EDIT},
     show_error,
@@ -21,13 +23,8 @@ impl GameDetailsPage {
         match self.game.as_ref().unwrap().read() {
             Ok(game) => {
                 // Determine background image with fallback logic
-                let background_image = if !game.artwork_path.is_empty() {
-                    container(
-                        image(game.artwork_path.clone())
-                            .width(Length::Fill)
-                            .height(800)
-                            .content_fit(iced::ContentFit::Cover),
-                    )
+                let background_image: Element<'_, Message> = if !game.artwork_path.is_empty() {
+                    artwork_backdrop(&game.artwork_path)
                 } else if !game.cover_path.is_empty() {
                     container(
                         image(game.cover_path.clone())
@@ -35,6 +32,7 @@ impl GameDetailsPage {
                             .height(Length::Fill)
                             .content_fit(iced::ContentFit::Cover),
                     )
+                    .into()
                 } else {
                     // Fallback to dark gradient
                     container(text(""))
@@ -49,6 +47,7 @@ impl GameDetailsPage {
                             ),
                             ..Default::default()
                         })
+                        .into()
                 };
 
                 // Dark overlay for readability
@@ -109,7 +108,7 @@ impl GameDetailsPage {
 
                 // Store info
                 let store_badge = container(
-                    text(game.get_store_name().to_uppercase())
+                    text(game.get_store_name().to_string().to_uppercase())
                         .size(14)
                         .color(Color::WHITE)
                         .font(crate::gui::styles::fonts::REGULAR),
@@ -264,7 +263,7 @@ impl GameDetailsPage {
                                         game.compatibility.as_ref().unwrap_or(&format!("")).clone()
                                     ),
                                     property_item(
-                                        "Launch Arguments".to_string(),
+                                        "Launch Command".to_string(),
                                         game.launch_args.as_ref().unwrap_or(&format!("")).clone()
                                     ),
                                 ]

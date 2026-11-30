@@ -12,7 +12,6 @@ use super::steam_client::SteamClient;
 use super::stores::{SearchFilter, StoreType};
 use crate::monarch_games::egs_client::EgsClient;
 use crate::monarch_games::games::GameType;
-use crate::monarch_games::monarchgame::MonarchWebApiGame;
 use crate::monarch_games::steam_client;
 use crate::monarch_games::stores::DownloadOptions;
 use crate::monarch_games::updates::{GameUpdateCheck, MonarchGameUpdate};
@@ -43,41 +42,41 @@ pub async fn search_games(
     settings_handle: Arc<RwLock<Settings>>,
     name: String,
     filter: SearchFilter,
-) -> Vec<MonarchWebApiGame> {
+) -> Vec<MonarchGame> {
     if filter.monarch {
         let client = MonarchClient::new();
-        return client
+        return match client
             .search_games(settings_handle.clone(), &name, &filter)
-            .await
-            .into_iter()
-            .map(|g| g.to_search_result())
-            .collect();
+            .await {
+                Ok(games) => games,
+                Err(e) => {
+                    error!(
+                        "monarch_games::commands::refresh_library() -> {}",
+                        e.chain().map(|e| e.to_string()).collect::<String>()
+                    );
+                    vec![]
+                }
+            }
     }
 
-    let mut games: Vec<MonarchWebApiGame> = Vec::new();
+    let mut games: Vec<MonarchGame> = Vec::new();
 
     if filter.steam_powered {
         let client = SteamClient::new();
-        games.append(
-            &mut client
-                .search_games(settings_handle.clone(), &name, &filter)
-                .await
-                .into_iter()
-                .map(|g| g.to_search_result())
-                .collect(),
-        );
+        if let Ok(mut steam_games) = client
+            .search_games(settings_handle.clone(), &name, &filter)
+            .await {
+                games.append(&mut steam_games);
+        }
     }
 
     if filter.egs {
         let client = EgsClient::new();
-        games.append(
-            &mut client
-                .search_games(settings_handle, &name, &filter)
-                .await
-                .into_iter()
-                .map(|g| g.to_search_result())
-                .collect(),
-        );
+        if let Ok(mut egs_games) = client
+            .search_games(settings_handle, &name, &filter)
+            .await {
+                games.append(&mut egs_games);
+        }
     }
 
     games
@@ -197,7 +196,7 @@ pub async fn download_greyscale(
 
 /// Launch a game
 pub async fn launch_game(
-    settings_handle: Arc<RwLock<Settings>>,
+    state_handle: Arc<RwLock<MonarchState>>,
     game_handle: Arc<RwLock<MonarchGame>>,
 ) -> Result<(), String> {
     // Clone the game to hold across .awaits
@@ -211,7 +210,7 @@ pub async fn launch_game(
 
     info!("Launching game: {}", game_clone.name);
 
-    if let Err(e) = game_clone.launch(settings_handle).await {
+    if let Err(e) = game_clone.launch(state_handle).await {
         error!(
             "monarch_games::commands::launch_game() -> {}",
             e.chain().map(|e| e.to_string()).collect::<String>()
@@ -759,7 +758,7 @@ pub async fn get_executables(
             Ok(path) => {
                 use crate::monarch_utils::monarch_vdf;
 
-                match monarch_vdf::get_install_dir(&mut game_clone, &path) {
+                match monarch_vdf::get_install_dir(&game_clone, &path) {
                     Ok(path) => {
                         game_clone.properties.install_dir = path.to_string_lossy().to_string();
                     }
@@ -964,4 +963,127 @@ pub fn remove_steamcmd(settings_handle: Arc<RwLock<Settings>>) -> Result<(), Str
         return Err(String::from("Failed to remove SteamCMD!"));
     }
     Ok(())
+}
+
+/// Generate a String representation to the user of what Monarch does
+/// when launching a game.
+pub async fn view_launch_command(
+    game_handle: Arc<RwLock<MonarchGame>>,
+    _state_handle: Arc<RwLock<MonarchState>>,
+    executable_path: &str,
+) -> Result<String, String> {
+    let game = match game_handle.read() {
+        Ok(g) => g.clone(),
+        Err(e) => {
+            error!("monarch_games::commands::view_launch_command() Failed to acquire read lock on game_handle! | Err: {e}");
+            return Err(String::from("Failed to read game properties!"));
+        }
+    };
+
+    let exe_str = if !executable_path.trim().is_empty() {
+        executable_path.trim().to_string()
+    } else if let Some(ref saved_exe) = game.executable_path {
+        saved_exe.trim().to_string()
+    } else {
+        String::new()
+    };
+
+    if exe_str.is_empty() {
+        if let Some(args) = game.launch_args.as_deref() {
+            let trimmed = args.trim();
+            if !trimmed.is_empty() {
+                return Ok(trimmed.to_string());
+            }
+        }
+        error!("monarch_games::commands::view_launch_command() executable_path is None!");
+        return Ok(String::from(""));
+    }
+
+    #[cfg(target_os = "linux")]
+    let exe_name: String = PathBuf::from(&exe_str)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or(exe_str);
+
+    // Dirty solution for displaying launch arg on windows
+    // TODO: Fix it properly later
+    #[cfg(target_os = "windows")]
+    {
+        let mut display: Vec<String> = Vec::new();
+
+        for args in [game.env_args.as_deref(), game.launch_args.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let args = args.trim();
+            if !args.is_empty() {
+                display.push(args.to_string());
+            }
+        }
+
+        Ok(display.join(" "))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Ok(umu::build_launch_command_string(
+            &exe_name,
+            game.compatibility.as_deref(),
+            game.compatibility_opts.as_ref(),
+            game.launch_args.as_deref(),
+            game.env_args.as_deref(),
+        ))
+    }
+}
+
+/// Regenerate a launch command string in-place when compatibility options,
+/// compatibility layer, or executable selection change, while preserving
+/// unknown user arguments.
+pub fn regenerate_launch_command(
+    executable_path: Option<&str>,
+    compatibility: Option<&str>,
+    compat_opts: &crate::monarch_games::games::CompatOptions,
+    existing_command: &str,
+) -> String {
+    let exe_name = executable_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| {
+            PathBuf::from(s)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
+
+    #[cfg(target_os = "linux")]
+    {
+        umu::build_launch_command_string(
+            &exe_name,
+            compatibility,
+            Some(compat_opts),
+            Some(existing_command),
+            None,
+        )
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (exe_name, compatibility, compat_opts);
+        existing_command.to_string()
+    }
+}
+
+/// Sync known flags in an edited launch command string back into `CompatOptions`.
+pub fn sync_compat_opts_from_launch_command(
+    launch_command: &str,
+    compat_opts: &mut crate::monarch_games::games::CompatOptions,
+) {
+    #[cfg(target_os = "linux")]
+    {
+        umu::sync_compat_options_from_command(launch_command, compat_opts);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (launch_command, compat_opts);
+    }
 }

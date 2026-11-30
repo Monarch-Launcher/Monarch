@@ -6,6 +6,8 @@ use iced::{alignment, Color, Element, Length, Theme};
 use rfd::FileHandle;
 use std::borrow::Cow;
 
+pub mod artwork_background;
+
 pub fn primary_button<'a, Message>(
     label: &str,
     on_press: Option<Message>,

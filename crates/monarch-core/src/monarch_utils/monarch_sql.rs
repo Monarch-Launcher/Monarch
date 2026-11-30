@@ -1,11 +1,15 @@
 use anyhow::{Context, Result};
-use sqlx::{Decode, Encode, FromRow, Row, SqlitePool};
-use tracing::{info, warn};
+use sqlx::{AssertSqlSafe, Decode, Encode, FromRow, Row, SqlitePool};
+use tracing::{error, info, warn};
 
-use crate::monarch_games::monarchgame::{MonarchGame, MonarchGameProperties, StoreInfo};
+use crate::monarch_games::{
+    games::CompatOptions,
+    stores::StoreEnum,
+    monarchgame::{MonarchGame, MonarchGameProperties, StoreInfo},
+};
 
-const MONARCH_GAME_FIELDS: &str = "(name, id, executable_path, cover_path, cover_url, launch_args, compatibility, summary, artwork_path, artwork_url, imported, is_installed, managed_by_monarch)";
-const TYPED_MONARCH_GAME_FIELDS: &str = "(name TEXT, id TEXT PRIMARY KEY, executable_path TEXT, cover_path TEXT, cover_url TEXT, launch_args TEXT, compatibility TEXT, summary TEXT, artwork_path TEXT, artwork_url TEXT, imported BOOLEAN, is_installed BOOLEAN, managed_by_monarch BOOLEAN)";
+const MONARCH_GAME_FIELDS: &str = "(name, id, executable_path, cover_path, cover_url, launch_args, env_args, compatibility, compatibility_options, summary, artwork_path, artwork_url, imported, is_installed, managed_by_monarch)";
+const TYPED_MONARCH_GAME_FIELDS: &str = "(name TEXT, id TEXT PRIMARY KEY, executable_path TEXT, cover_path TEXT, cover_url TEXT, launch_args TEXT, env_args TEXT, compatibility TEXT, compatibility_options TEXT, summary TEXT, artwork_path TEXT, artwork_url TEXT, imported BOOLEAN, is_installed BOOLEAN, managed_by_monarch BOOLEAN)";
 
 const STORE_INFO_FIELDS: &str = "(monarch_game_id, name, store_id, store_url)";
 const TYPED_STORE_INFO_FIELDS: &str =
@@ -22,7 +26,9 @@ struct MonarchGameRecord {
     pub cover_path: String,
     pub cover_url: String,
     pub launch_args: Option<String>,
+    pub env_args: Option<String>,
     pub compatibility: Option<String>,
+    pub compatibility_options: Option<String>,
     pub summary: String,
     pub artwork_path: String,
     pub artwork_url: String,
@@ -35,7 +41,7 @@ struct MonarchGameRecord {
 #[allow(dead_code)]
 struct StoreInfoRecord {
     pub monarch_game_id: String, // Allow dead_code
-    pub name: String,
+    pub name: StoreEnum,
     pub store_id: String,
     pub store_url: String,
 }
@@ -70,6 +76,19 @@ impl MonarchGame {
 
         let properties: MonarchGameProperties = properties_record.into();
 
+        let compat_options: Option<CompatOptions> = match game_record.compatibility_options {
+            Some(opts) => {
+                match serde_json::from_str(&opts) {
+                    Ok(opts_struct) => opts_struct,
+                    Err(e) => {
+                        error!("monarch_sql::from_sql() Failed to parse compatibility options! | Err: {e}");
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+
         Self {
             name: game_record.name,
             id: game_record.id,
@@ -78,7 +97,9 @@ impl MonarchGame {
             cover_path: game_record.cover_path,
             cover_url: game_record.cover_url,
             launch_args: game_record.launch_args,
+            env_args: game_record.env_args,
             compatibility: game_record.compatibility,
+            compatibility_opts: compat_options,
             summary: game_record.summary,
             artwork_path: game_record.artwork_path,
             artwork_url: game_record.artwork_url,
@@ -118,41 +139,53 @@ impl From<MonarchGamePropertiesRecord> for MonarchGameProperties {
 
 /// Fetch all games stores in db, including their properties and storefronts
 pub async fn get_library(pool: &SqlitePool) -> Result<Vec<MonarchGame>> {
-    // TODO: Use macros for compile-time checks of types/queries?
+    let game_select = format!(
+        "SELECT {} FROM library",
+        MONARCH_GAME_FIELDS
+            .trim_start_matches('(')
+            .trim_end_matches(')')
+    );
 
-    let game_records: Vec<MonarchGameRecord> =
-        sqlx::query_as::<_, MonarchGameRecord>("SELECT * FROM library")
-            .fetch_all(pool)
-            .await
-            .with_context(|| {
-                "monarch_sql::get_library() Failed to fetch_all() MonarchGameRecords! | Err: "
-            })?;
+    let game_records: Vec<MonarchGameRecord> = sqlx::query_as::<_, MonarchGameRecord>(AssertSqlSafe(game_select))
+        .fetch_all(pool)
+        .await
+        .with_context(|| {
+            "monarch_sql::get_library() Failed to fetch_all() MonarchGameRecords! | Err: "
+        })?;
 
     let mut games: Vec<MonarchGame> = Vec::new();
     for game in game_records {
-        let stores: Vec<StoreInfoRecord> =
-            sqlx::query_as("SELECT * FROM stores WHERE monarch_game_id = ?")
-                .bind(&game.id)
-                .fetch_all(pool)
-                .await
-                .with_context(|| {
-                    format!(
-                        "monarch_sql::get_library() Failed to query StoreInfo for {} | Err: ",
-                        &game.name
-                    )
-                })?;
+        let stores: Vec<StoreInfoRecord> = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT {} FROM stores WHERE monarch_game_id = ?",
+            STORE_INFO_FIELDS
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+        )))
+        .bind(&game.id)
+        .fetch_all(pool)
+        .await
+        .with_context(|| {
+            format!(
+                "monarch_sql::get_library() Failed to query StoreInfo for {} | Err: ",
+                &game.name
+            )
+        })?;
 
-        let properties: MonarchGamePropertiesRecord =
-            sqlx::query_as("SELECT * FROM properties WHERE monarch_game_id = ?")
-                .bind(&game.id)
-                .fetch_one(pool)
-                .await
-                .with_context(|| {
-                    format!(
+        let properties: MonarchGamePropertiesRecord = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT {} FROM properties WHERE monarch_game_id = ?",
+            MONARCH_GAME_PROPERTIES_FIELDS
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+        )))
+        .bind(&game.id)
+        .fetch_one(pool)
+        .await
+        .with_context(|| {
+            format!(
                 "monarch_sql::get_library() Failed to query MonarchGameProperties for {} | Err: ",
                 &game.name
             )
-                })?;
+        })?;
 
         games.push(MonarchGame::from_sql(game, stores, properties));
     }
@@ -167,17 +200,22 @@ pub async fn insert_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
         .await
         .with_context(|| "monarch_sql::insert_game() Failed to start new transaction! | Err: ")?;
 
-    sqlx::query(&format!(
-        "INSERT INTO library {} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    sqlx::query(AssertSqlSafe(format!(
+        "INSERT INTO library {} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         MONARCH_GAME_FIELDS
-    ))
+    )))
     .bind(&game.name)
     .bind(&game.id)
     .bind(&game.executable_path)
     .bind(&game.cover_path)
     .bind(&game.cover_url)
     .bind(&game.launch_args)
+    .bind(&game.env_args)
     .bind(&game.compatibility)
+    .bind(
+        &serde_json::to_string(&game.compatibility_opts)
+            .expect("failed to parse CompatOptions as String!"),
+    )
     .bind(&game.summary)
     .bind(&game.artwork_path)
     .bind(&game.artwork_url)
@@ -189,10 +227,10 @@ pub async fn insert_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
     .with_context(|| "monarch_sql::insert_game() Failed to insert game into library! | Err: ")?;
 
     for store in game.stores.iter() {
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO stores {} VALUES (?,?,?,?)",
             STORE_INFO_FIELDS
-        ))
+        )))
         .bind(&game.id)
         .bind(&store.name)
         .bind(&store.store_id)
@@ -204,10 +242,10 @@ pub async fn insert_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
         })?;
     }
 
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO properties {} VALUES (?,?,?,?,?,?,?,?,?,?)",
         MONARCH_GAME_PROPERTIES_FIELDS
-    ))
+    )))
     .bind(&game.id)
     .bind(&game.properties.install_dir)
     .bind(game.properties.size_on_disk as u32)
@@ -292,14 +330,16 @@ pub async fn remove_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
 pub async fn update_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
     let sql_library_query: String = format!(
         r#"INSERT INTO library{} 
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET
         name = ?,
         executable_path = ?,
         cover_path = ?,
         cover_url = ?,
         launch_args = ?,
+        env_args = ?,
         compatibility = ?,
+        compatibility_options = ?,
         summary = ?,
         artwork_path = ?,
         artwork_url = ?,
@@ -341,14 +381,19 @@ pub async fn update_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
         .await
         .with_context(|| "monarch_sql::update_game() Failed to start transaction! | Err: ")?;
 
-    sqlx::query(&sql_library_query)
+    sqlx::query(AssertSqlSafe(sql_library_query))
         .bind(&game.name)
         .bind(&game.id)
         .bind(&game.executable_path)
         .bind(&game.cover_path)
         .bind(&game.cover_url)
         .bind(&game.launch_args)
+        .bind(&game.env_args)
         .bind(&game.compatibility)
+        .bind(
+            &serde_json::to_string(&game.compatibility_opts)
+                .expect("failed to parse CompatOptions as String!"),
+        )
         .bind(&game.summary)
         .bind(&game.artwork_path)
         .bind(&game.artwork_url)
@@ -360,7 +405,12 @@ pub async fn update_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
         .bind(&game.cover_path)
         .bind(&game.cover_url)
         .bind(&game.launch_args)
+        .bind(&game.env_args)
         .bind(&game.compatibility)
+        .bind(
+            &serde_json::to_string(&game.compatibility_opts)
+                .expect("failed to parse CompatOptions as String!"),
+        )
         .bind(&game.summary)
         .bind(&game.artwork_path)
         .bind(&game.artwork_url)
@@ -377,7 +427,7 @@ pub async fn update_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
         })?;
 
     for store in game.stores.iter() {
-        sqlx::query(&sql_stores_query)
+        sqlx::query(AssertSqlSafe(sql_stores_query.clone()))
             .bind(&game.id)
             .bind(&store.name)
             .bind(&store.store_id)
@@ -395,7 +445,7 @@ pub async fn update_game(pool: &SqlitePool, game: &MonarchGame) -> Result<()> {
             })?;
     }
 
-    sqlx::query(&sql_properties_query)
+    sqlx::query(AssertSqlSafe(sql_properties_query))
         .bind(&game.id)
         .bind(&game.properties.install_dir)
         .bind(game.properties.size_on_disk as u32)
@@ -454,17 +504,22 @@ pub async fn overwrite_games(pool: &SqlitePool, games: &[MonarchGame]) -> Result
         .with_context(|| "monarch_sql::overwrite_games() Failed to drop library! | Err: ")?;
 
     for game in games {
-        sqlx::query(&format!(
-            "INSERT INTO library {} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        sqlx::query(AssertSqlSafe(format!(
+            "INSERT INTO library {} VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             MONARCH_GAME_FIELDS
-        ))
+        )))
         .bind(&game.name)
         .bind(&game.id)
         .bind(&game.executable_path)
         .bind(&game.cover_path)
         .bind(&game.cover_url)
         .bind(&game.launch_args)
+        .bind(&game.env_args)
         .bind(&game.compatibility)
+        .bind(
+            &serde_json::to_string(&game.compatibility_opts)
+                .expect("failed to parse CompatOptions as String!"),
+        )
         .bind(&game.summary)
         .bind(&game.artwork_path)
         .bind(&game.artwork_url)
@@ -481,10 +536,10 @@ pub async fn overwrite_games(pool: &SqlitePool, games: &[MonarchGame]) -> Result
         })?;
 
         for store in game.stores.iter() {
-            sqlx::query(&format!(
+            sqlx::query(AssertSqlSafe(format!(
                 "INSERT INTO stores {} VALUES (?,?,?,?)",
                 STORE_INFO_FIELDS
-            ))
+            )))
             .bind(&game.id)
             .bind(&store.name)
             .bind(&store.store_id)
@@ -496,10 +551,10 @@ pub async fn overwrite_games(pool: &SqlitePool, games: &[MonarchGame]) -> Result
             })?;
         }
 
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO properties {} VALUES (?,?,?,?,?,?,?,?,?,?)",
             MONARCH_GAME_PROPERTIES_FIELDS
-        ))
+        )))
         .bind(&game.id)
         .bind(&game.properties.install_dir)
         .bind(game.properties.size_on_disk as u32)
@@ -536,10 +591,10 @@ pub async fn init_db(pool: &SqlitePool) -> Result<()> {
     {
         warn!("'library' table not found! Creating new...");
 
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "CREATE TABLE IF NOT EXISTS library {}",
             TYPED_MONARCH_GAME_FIELDS
-        ))
+        )))
         .execute(&mut *tx)
         .await
         .with_context(|| "monarch_sql::init_db() Failed to verify library table! | Err: ")?;
@@ -563,10 +618,10 @@ pub async fn init_db(pool: &SqlitePool) -> Result<()> {
     {
         warn!("'stores' table not found! Creating new...");
 
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "CREATE TABLE IF NOT EXISTS stores {}",
             TYPED_STORE_INFO_FIELDS
-        ))
+        )))
         .execute(&mut *tx)
         .await
         .with_context(|| "monarch_sql::init_db() Failed to verify stores table! | Err: ")?;
@@ -578,10 +633,10 @@ pub async fn init_db(pool: &SqlitePool) -> Result<()> {
     {
         warn!("'properties' table not found! Creating new...");
 
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "CREATE TABLE IF NOT EXISTS properties {}",
             TYPED_MONARCH_GAME_PROPERTIES_FIELDS
-        ))
+        )))
         .execute(&mut *tx)
         .await
         .with_context(|| "monarch_sql::init_db() Failed to verify properties table! | Err: ")?;
@@ -675,10 +730,10 @@ pub async fn repair_or_migrate_db(pool: &SqlitePool) -> Result<()> {
             warn!("{} not found in library!", col.0);
             info!("Creating column: {} in library...", col.0);
 
-            sqlx::query(&format!(
+            sqlx::query(AssertSqlSafe(format!(
                 "ALTER TABLE library ADD COLUMN {} {}",
                 col.0, col.1
-            ))
+            )))
             .execute(&mut *tx)
             .await
             .with_context(|| format!("monarch_sql::repair_or_migrate_db() Failed to add column {} to library! | Err: ", col.0))?;
@@ -740,10 +795,10 @@ pub async fn repair_or_migrate_db(pool: &SqlitePool) -> Result<()> {
             warn!("{} not found in library!", col.0);
             info!("Creating column: {} in store...", col.0);
 
-            sqlx::query(&format!(
+            sqlx::query(AssertSqlSafe(format!(
                 "ALTER TABLE stores ADD COLUMN {} {}",
                 col.0, col.1
-            ))
+            )))
             .execute(&mut *tx)
             .await
             .with_context(|| format!("monarch_sql::repair_or_migrate_db() Failed to add column {} to stores! | Err: ", col.0))?;
@@ -792,10 +847,10 @@ pub async fn repair_or_migrate_db(pool: &SqlitePool) -> Result<()> {
             warn!("{} not found in properties!", col.0);
             info!("Creating column: {} in properties...", col.0);
 
-            sqlx::query(&format!(
+            sqlx::query(AssertSqlSafe(format!(
                 "ALTER TABLE properties ADD COLUMN {} {}",
                 col.0, col.1
-            ))
+            )))
             .execute(&mut *tx)
             .await
             .with_context(|| format!("monarch_sql::repair_or_migrate_db() Failed to add column {} to properties! | Err: ", col.0))?;
@@ -830,20 +885,20 @@ pub async fn repair_or_migrate_db(pool: &SqlitePool) -> Result<()> {
                 "monarch_sql::repair_or_migrate_db() Failed to rename old properties table! | Err: "
             })?;
 
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "CREATE TABLE properties {}",
             TYPED_MONARCH_GAME_PROPERTIES_FIELDS
-        ))
+        )))
         .execute(&mut *tx)
         .await
         .with_context(|| {
             "monarch_sql::repair_or_migrate_db() Failed to create new properties table! | Err: "
         })?;
 
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             "INSERT INTO properties {} SELECT monarch_game_id, install_dir, CAST(size_on_disk AS INTEGER), last_played, time_played, description, version, protondb_rating, protondb_url, other FROM properties_old",
             MONARCH_GAME_PROPERTIES_FIELDS
-        ))
+        )))
         .execute(&mut *tx)
         .await
         .with_context(|| {
@@ -899,10 +954,10 @@ pub async fn repair_or_migrate_db(pool: &SqlitePool) -> Result<()> {
 
 /// Fetches all column names for a given table
 async fn get_existing_columns(pool: &SqlitePool, table_name: &str) -> Result<Vec<String>> {
-    let cols = sqlx::query_scalar::<_, String>(&format!(
+    let cols = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
         "SELECT name FROM pragma_table_info('{}')",
         table_name
-    ))
+    )))
     .fetch_all(pool)
     .await
     .with_context(|| format!("Failed to read columns for table '{}'", table_name))?;
@@ -917,7 +972,7 @@ async fn get_column_type(
     table_name: &str,
     column_name: &str,
 ) -> Result<Option<String>> {
-    let rows = sqlx::query(&format!("PRAGMA table_info('{}')", table_name))
+    let rows = sqlx::query(AssertSqlSafe(format!("PRAGMA table_info('{}')", table_name)))
         .fetch_all(pool)
         .await
         .with_context(|| format!("Failed to read column types for table '{}'", table_name))?;
@@ -940,7 +995,7 @@ async fn column_is_unique_key(
     column_name: &str,
 ) -> Result<bool> {
     // A PRIMARY KEY constraint shows up in PRAGMA table_info with pk > 0.
-    let table_info = sqlx::query(&format!("PRAGMA table_info('{}')", table_name))
+    let table_info = sqlx::query(AssertSqlSafe(format!("PRAGMA table_info('{}')", table_name)))
         .fetch_all(pool)
         .await
         .with_context(|| {
@@ -960,7 +1015,7 @@ async fn column_is_unique_key(
 
     // A UNIQUE index also satisfies ON CONFLICT, but only when it covers
     // exactly the conflict target column.
-    let indexes = sqlx::query(&format!("PRAGMA index_list('{}')", table_name))
+    let indexes = sqlx::query(AssertSqlSafe(format!("PRAGMA index_list('{}')", table_name)))
         .fetch_all(pool)
         .await
         .with_context(|| {
@@ -976,7 +1031,7 @@ async fn column_is_unique_key(
             continue;
         }
         let index_name: String = index.get(1);
-        let index_columns = sqlx::query(&format!("PRAGMA index_info('{}')", index_name))
+        let index_columns = sqlx::query(AssertSqlSafe(format!("PRAGMA index_info('{}')", index_name)))
             .fetch_all(pool)
             .await
             .with_context(|| {
@@ -1009,10 +1064,10 @@ async fn rebuild_table(
     let old_table = format!("{}_old", table_name);
     let column_list = fields.trim_start_matches('(').trim_end_matches(')');
 
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "ALTER TABLE {} RENAME TO {}",
         table_name, old_table
-    ))
+    )))
     .execute(&mut **tx)
     .await
     .with_context(|| {
@@ -1022,7 +1077,7 @@ async fn rebuild_table(
         )
     })?;
 
-    sqlx::query(&format!("CREATE TABLE {} {}", table_name, typed_fields))
+    sqlx::query(AssertSqlSafe(format!("CREATE TABLE {} {}", table_name, typed_fields)))
         .execute(&mut **tx)
         .await
         .with_context(|| {
@@ -1032,10 +1087,10 @@ async fn rebuild_table(
             )
         })?;
 
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO {} ({}) SELECT {} FROM {}",
         table_name, column_list, column_list, old_table
-    ))
+    )))
     .execute(&mut **tx)
     .await
     .with_context(|| {
@@ -1045,7 +1100,7 @@ async fn rebuild_table(
         )
     })?;
 
-    sqlx::query(&format!("DROP TABLE {}", old_table))
+    sqlx::query(AssertSqlSafe(format!("DROP TABLE {}", old_table)))
         .execute(&mut **tx)
         .await
         .with_context(|| {
