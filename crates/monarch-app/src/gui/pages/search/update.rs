@@ -1,4 +1,6 @@
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use iced::Task;
 use tracing::error;
@@ -23,6 +25,12 @@ impl SearchPage {
         self.is_searching = true;
         self.dot_count = 3;
         self.tick_counter = 0;
+
+        // Hide the suggestions under the search bar and invalidate any
+        // suggestion request still in flight.
+        self.suggestions.clear();
+        self.suggestion_request_id.fetch_add(1, Ordering::SeqCst);
+
         let search_term = self.search_value.clone();
         let settins_handle = match self.app_state.read() {
             Ok(state) => state.get_settings_ptr(),
@@ -38,6 +46,36 @@ impl SearchPage {
                     .await
             },
             Message::UpdateGames,
+        )
+    }
+
+    /// Queries the top 3 search suggestions for the given text, mirroring the
+    /// web client: keystrokes are debounced (150 ms) and stale responses are
+    /// dropped, so only the suggestions for the newest input are shown.
+    pub fn fetch_suggestions(&mut self, query: String) -> Task<Message> {
+        if query.trim().is_empty() {
+            self.suggestions.clear();
+            return Task::none();
+        }
+
+        let request_id = self.suggestion_request_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let request_counter = Arc::clone(&self.suggestion_request_id);
+
+        Task::perform(
+            async move {
+                // Debounce: only fire the request if no newer keystroke arrived
+                // while we were waiting.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if request_counter.load(Ordering::SeqCst) != request_id {
+                    return Vec::new();
+                }
+
+                monarch_games::commands::search_suggestions(query, 3).await
+            },
+            move |suggestions| Message::SuggestionsLoaded {
+                request_id,
+                suggestions,
+            },
         )
     }
 
