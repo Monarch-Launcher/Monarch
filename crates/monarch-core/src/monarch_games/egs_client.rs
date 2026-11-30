@@ -175,10 +175,12 @@ impl StoreType for EgsClient {
 
         #[cfg(target_os = "linux")]
         let compat: CompatLayer = {
-            if let Some(layer) = game.compatibility.clone() {
-                CompatLayer::Proton(PathBuf::from(layer))
-            } else {
-                CompatLayer::None
+            match game.compatibility.as_deref() {
+                Some(layer) if !layer.trim().is_empty() => {
+                    CompatLayer::Proton(PathBuf::from(layer))
+                }
+                Some(_) => CompatLayer::None,
+                None => CompatLayer::Proton(PathBuf::from("GE-Proton")),
             }
         };
         #[cfg(target_os = "windows")]
@@ -187,6 +189,9 @@ impl StoreType for EgsClient {
         let prefix: PathBuf =
             wine_prefix_dir(settings_handle, &format!("umu-{}", game.get_store_id()));
 
+        #[cfg(target_os = "linux")]
+        let user_args: Vec<String> = Vec::new();
+        #[cfg(not(target_os = "linux"))]
         let user_args: Vec<String> = game
             .launch_args
             .as_deref()
@@ -238,29 +243,63 @@ impl StoreType for EgsClient {
         .await
         .with_context(|| "egs_client::launch_game() Failed to build launch command! | Err: ")?;
 
-        let mut launch_command: String =
-            monarch_terminal::quote_arg(&egs_launch_command.executable);
-        for arg in &egs_launch_command.args {
-            launch_command.push(' ');
-            launch_command.push_str(&monarch_terminal::quote_arg(arg));
-        }
+        #[cfg(target_os = "linux")]
+        let launch_command: String = {
+            use crate::monarch_games::linux::umu;
+
+            let mut umu_cmd = umu::generate_launch_command(game, state_handle, None)
+                .await
+                .with_context(|| "egs_client::launch_game() -> ")?;
+
+            // Merge compat options + user env variables (overriding defaults)
+            for (k, v) in umu_cmd.env {
+                egs_launch_command.environment.insert(k, v);
+            }
+
+            // Append EGS auth + manifest arguments (everything after the game executable in egs_launch_command.args)
+            let egs_extra_args = if matches!(
+                game.compatibility.as_deref(),
+                Some(c) if c.trim().is_empty()
+            ) {
+                &egs_launch_command.args[..]
+            } else if !egs_launch_command.args.is_empty() {
+                &egs_launch_command.args[1..]
+            } else {
+                &[]
+            };
+
+            for arg in egs_extra_args {
+                umu_cmd.command.push(' ');
+                umu_cmd.command.push_str(&monarch_terminal::quote_arg(arg));
+            }
+
+            umu_cmd.command
+        };
+
+        #[cfg(not(target_os = "linux"))]
+        let launch_command: String = {
+            let mut cmd: String = monarch_terminal::quote_arg(&egs_launch_command.executable);
+            for arg in &egs_launch_command.args {
+                cmd.push(' ');
+                cmd.push_str(&monarch_terminal::quote_arg(arg));
+            }
+            if let Some(env_args) = game.env_args.as_deref() {
+                for token in env_args.split_whitespace() {
+                    if let Some((key, value)) = token.split_once('=') {
+                        egs_launch_command
+                            .environment
+                            .insert(key.to_string(), value.to_string());
+                    }
+                }
+            }
+            cmd
+        };
 
         debug!("egs_client::launch_game() Launch command: {launch_command}",);
         debug!(
             "egs_client::launch_game() Working directory: {}",
             egs_launch_command.working_directory.display()
         );
-
-        // Prepend the user-specified env args, e.g. "PROTON_ENABLE_WAYLAND=1".
-        if let Some(env_args) = game.env_args.as_deref() {
-            for token in env_args.split_whitespace() {
-                if let Some((key, value)) = token.split_once('=') {
-                    egs_launch_command
-                        .environment
-                        .insert(key.to_string(), value.to_string());
-                }
-            }
-        }
 
         let rx = monarch_terminal::spawn_terminal(
             launch_command,
