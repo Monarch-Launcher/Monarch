@@ -916,7 +916,7 @@ pub fn build_launch_command_string(
         cmd_parts.push(umu.display().to_string());
     }
     if !exe_arg.is_empty() {
-        cmd_parts.push(exe_arg.to_string());
+        cmd_parts.push(format!("'{}'", exe_arg.to_string()));
     }
 
     cmd_parts.extend(custom.trailing_game_args);
