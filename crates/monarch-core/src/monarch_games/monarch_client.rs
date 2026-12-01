@@ -30,13 +30,46 @@ impl MonarchClient {
 impl StoreType for MonarchClient {
     async fn search_games(
         &self,
-        settings_handle: Arc<RwLock<Settings>>,
+        state_handle: Arc<RwLock<MonarchState>>,
         name: &str,
-        _filter: &SearchFilter,
+        filter: &SearchFilter,
     ) -> Result<Vec<MonarchGame>> {
-        let mut games = monarch_utils::api::search_games(SearchParams{name: Some(name.to_string()), id: None, store: None, store_id: None, limit: 30})
-            .await
-            .with_context(|| "monarch_client::search_games() -> ")?;
+        // The search API accepts a single store per request, so the store
+        // filter can only be applied when exactly one store is enabled.
+        // With several (or no) stores enabled, search across all stores.
+        let enabled_stores: Vec<StoreEnum> = [
+            (filter.steam, StoreEnum::Steam),
+            (filter.epic, StoreEnum::EpicGames),
+            (filter.gog, StoreEnum::GOG),
+            (filter.itch, StoreEnum::Itch),
+        ]
+        .into_iter()
+        .filter(|(enabled, _)| *enabled)
+        .map(|(_, store)| store)
+        .collect();
+
+        let store = if enabled_stores.len() == 1 {
+            Some(enabled_stores[0].to_string())
+        } else {
+            None
+        };
+
+        let mut games = monarch_utils::api::search_games(SearchParams {
+            name: Some(name.to_string()),
+            id: None,
+            store,
+            store_id: None,
+            limit: 30,
+        })
+        .await
+        .with_context(|| "monarch_client::search_games() -> ")?;
+
+        let settings_handle = match state_handle.read() {
+            Ok(state) => state.get_settings_ptr(),
+            Err(e) => {
+                bail!("monarch_client::search_games() Failed to acquire read lock on state_handle! | Err: {e}")
+            }
+        };
 
         for game in games.iter_mut() {
             let cover_path = String::from(
@@ -359,7 +392,7 @@ pub async fn refresh_library(state_handle: Arc<RwLock<MonarchState>>) -> Result<
     }
 
     let mut steam_games: Vec<MonarchGame> =
-        steam_client::get_library(settings_handle.clone()).await;
+        steam_client::get_library(state_handle.clone()).await;
 
     let mut egs_client: EgsClient = EgsClient::new();
     let mut epic_games: Vec<MonarchGame> = if egs_client.credentials_exist(settings_handle.clone())

@@ -26,7 +26,7 @@ pub enum StoreEnum {
 pub trait StoreType: Send + Sync {
     async fn search_games(
         &self,
-        settings_handle: Arc<RwLock<Settings>>,
+        state_handle: Arc<RwLock<MonarchState>>,
         name: &str,
         filter: &SearchFilter,
     ) -> Result<Vec<MonarchGame>>;
@@ -55,7 +55,7 @@ pub trait StoreType: Send + Sync {
     ) -> Result<()>;
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SearchFilter {
     // Stores
     pub steam: bool,

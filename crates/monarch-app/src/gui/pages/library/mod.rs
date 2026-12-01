@@ -385,7 +385,7 @@ impl LibraryPage {
                         add_game::Message::AddGame => {
                             let game = MonarchGame::new(
                                 &modal.name,
-                                0,
+                                "",
                                 "monarch",
                                 "",
                                 "",

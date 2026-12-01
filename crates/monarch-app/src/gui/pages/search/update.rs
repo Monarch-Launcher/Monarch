@@ -32,17 +32,11 @@ impl SearchPage {
         self.suggestion_request_id.fetch_add(1, Ordering::SeqCst);
 
         let search_term = self.search_value.clone();
-        let settins_handle = match self.app_state.read() {
-            Ok(state) => state.get_settings_ptr(),
-            Err(e) => {
-                error!("SearchPage::perform_search() Failed to acquire lock on state_handle! | Err: {e}");
-                show_error(format!("Failed to search for: {search_term}"));
-                return Task::none();
-            }
-        };
+        let state_handle = self.app_state.clone(); 
+
         iced::Task::perform(
             async move {
-                monarch_games::commands::search_games(settins_handle, search_term, search_filter)
+                monarch_games::commands::search_games(state_handle, search_term, search_filter)
                     .await
             },
             Message::UpdateGames,

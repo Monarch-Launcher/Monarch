@@ -58,11 +58,11 @@ impl SteamClient {
 impl StoreType for SteamClient {
     async fn search_games(
         &self,
-        settings_handle: Arc<RwLock<Settings>>,
+        state_handle: Arc<RwLock<MonarchState>>,
         name: &str,
         _filter: &SearchFilter,
     ) -> Result<Vec<MonarchGame>> {
-        find_game(settings_handle, name).await
+        find_game(state_handle, name).await
     }
 
     async fn install_game(
@@ -72,7 +72,6 @@ impl StoreType for SteamClient {
         _opts: &DownloadOptions,
     ) -> Result<()> {
         let state_handle: Arc<RwLock<MonarchState>>;
-        let settings_handle: Arc<RwLock<Settings>>;
 
         match downloader_handle.read() {
             Ok(downloader) => state_handle = downloader.state_handle.clone(),
@@ -81,16 +80,7 @@ impl StoreType for SteamClient {
             }
         };
 
-        match state_handle.read() {
-            Ok(state) => {
-                settings_handle = state.get_settings_ptr();
-            }
-            Err(e) => {
-                bail!("steam_client::install_game() Failed to acquire read lock on state_handle! | Err: {e}");
-            }
-        };
-
-        let game: MonarchGame = download_game(settings_handle, &game.name, &game.get_store_id())
+        let game: MonarchGame = download_game(state_handle.clone(), &game.name, &game.get_store_id())
             .await
             .with_context(|| "steam_client::install_game() -> ")?;
 
@@ -310,8 +300,8 @@ pub fn remove_steamcmd(settings_handle: Arc<RwLock<Settings>>) -> Result<()> {
 }
 
 /// Returns games installed by Steam Client.
-pub async fn get_library(settings_handle: Arc<RwLock<Settings>>) -> Vec<MonarchGame> {
-    let mut games = steam::get_library(settings_handle).await;
+pub async fn get_library(state_handle: Arc<RwLock<MonarchState>>) -> Vec<MonarchGame> {
+    let mut games = steam::get_library(state_handle).await;
     for game in &mut games {
         game.is_installed = true;
     }
@@ -381,10 +371,18 @@ pub async fn launch_cmd_game(
 
 /// Download a Steam game via Monarch and SteamCMD.
 pub async fn download_game(
-    settings_handle: Arc<RwLock<Settings>>,
+    state_handle: Arc<RwLock<MonarchState>>,
     name: &str,
     id: &str,
 ) -> Result<MonarchGame> {
+
+    let settings_handle = match state_handle.read() {
+        Ok(state) => state.get_settings_ptr(),
+        Err(e) => {
+            bail!("monarch_client::search_games() Failed to acquire read lock on state_handle! | Err: {e}")
+        }
+    };
+    
     let login_arg = {
         let settings = match settings_handle.read() {
             Ok(settings) => settings,
@@ -434,7 +432,7 @@ pub async fn download_game(
         .with_context(|| "steam_client::download_game() -> ")?;
 
     let mut monarchgame: MonarchGame =
-        parse_steam_ids(settings_handle, &[String::from(id)], false, true).await[0].clone();
+        parse_steam_ids(state_handle, &[String::from(id)], false, true).await[0].clone();
 
     monarchgame.stores.push(StoreInfo {
         name: StoreEnum::Other("steamcmd".to_string()),
@@ -525,7 +523,7 @@ pub fn get_steamcmd_exe(settings_handle: Arc<RwLock<Settings>>) -> PathBuf {
 
 /// Converts SteamApp ids into MonarchGames.
 pub async fn parse_steam_ids(
-    settings_handle: Arc<RwLock<Settings>>,
+    state_handle: Arc<RwLock<MonarchState>>,
     ids: &[String],
     is_cache: bool,
     using_monarch: bool,
@@ -535,6 +533,14 @@ pub async fn parse_steam_ids(
 
     for id in ids {
         let new_task = if using_monarch {
+            let settings_handle = match state_handle.read() {
+                Ok(state) => state.get_settings_ptr(),
+                Err(e) => {
+                    error!("steam_client::parse_steam_ids() Failed to acquire read lock on state_handle! | Err: {e}");
+                    return vec![]
+                }
+            };
+
             task::spawn(parse_id_monarch_com(
                 settings_handle.clone(),
                 id.clone(),
@@ -542,7 +548,7 @@ pub async fn parse_steam_ids(
             ))
         } else {
             task::spawn(parse_id_steampowered_com(
-                settings_handle.clone(),
+                state_handle.clone(),
                 id.clone(),
                 is_cache,
             ))
@@ -679,7 +685,7 @@ async fn parse_id_monarch_com(
 }
 
 /// Function to search steam store directly from Monarch client, skipping monarch-launcher.com
-pub async fn find_game(settings_handle: Arc<RwLock<Settings>>, name: &str) -> Result<Vec<MonarchGame>> {
+pub async fn find_game(state_handle: Arc<RwLock<MonarchState>>, name: &str) -> Result<Vec<MonarchGame>> {
     let mut target: String = String::from("https://store.steampowered.com/search/?term=");
     target.push_str(name);
 
@@ -693,12 +699,12 @@ pub async fn find_game(settings_handle: Arc<RwLock<Settings>>, name: &str) -> Re
         .await
         .with_context(|| "steam_client::find_game() -> ")?;
 
-    let games = parse_steam_page(settings_handle, &body).await;
+    let games = parse_steam_page(state_handle, &body).await;
     Ok(games)
 }
 
 /// Gets AppIDs and Links from Steam store search
-async fn parse_steam_page(settings_handle: Arc<RwLock<Settings>>, body: &str) -> Vec<MonarchGame> {
+async fn parse_steam_page(state_handle: Arc<RwLock<MonarchState>>, body: &str) -> Vec<MonarchGame> {
     let mut ids: Vec<String> = Vec::new();
     let mut links: Vec<String> = Vec::new();
 
@@ -707,24 +713,28 @@ async fn parse_steam_page(settings_handle: Arc<RwLock<Settings>>, body: &str) ->
     for css_elem in Html::parse_document(body).select(&game_selector) {
         // Check for AppID
         if let Some(id) = css_elem.value().attr("data-ds-appid") {
-            ids.push(id.to_string());
+            let id = id.to_string();
+
+            // Skip duplicated appids: results are keyed by appid, and
+            // duplicate ids would collide in the game browser.
+            if ids.contains(&id) {
+                continue;
+            }
 
             // Check for link to steam page
             if let Some(link) = css_elem.value().attr("href") {
+                ids.push(id);
                 links.push(link.to_string());
-            } else {
-                // Else remove
-                ids.pop();
             }
         }
     }
 
-    parse_steam_ids(settings_handle, &ids, true, false).await
+    parse_steam_ids(state_handle, &ids, true, false).await
 }
 
 /// Helper function to parse individual steam ids. Allows for concurrent parsing.
 async fn parse_id_steampowered_com(
-    settings_handle: Arc<RwLock<Settings>>,
+    state_handle: Arc<RwLock<MonarchState>>,
     id: String,
     is_cache: bool,
 ) -> Result<MonarchGame> {
@@ -759,6 +769,14 @@ async fn parse_id_steampowered_com(
     let cover_url: String =
         format!("https://steamcdn-a.akamaihd.net/steam/apps/{id}/library_600x900_2x.jpg");
 
+    
+    let settings_handle = match state_handle.read() {
+        Ok(state) => state.get_settings_ptr(),
+        Err(e) => {
+            bail!("steam_client::search_games() Failed to acquire read lock on state_handle! | Err: {e}")
+        }
+    };
+
     // Parse content into MonarchGame
     let cover_path = if is_cache {
         String::from(
@@ -773,7 +791,13 @@ async fn parse_id_steampowered_com(
                 .unwrap(),
         )
     };
-    let mut monarch_game = MonarchGame::new(&name, -1, "steam", &id, &store_url, "", &cover_path);
+    let mut monarch_game = MonarchGame::new(&name, "", "steam", &id, &store_url, "", &cover_path);
+    monarch_game.manually_generate_id(state_handle);
+    // These games have no Monarch ID yet, so key them by their Steam appid.
+    // Card hover/press events are keyed by `id`: leaving every result at the
+    // `-1` default links all cards together (hovering one animates all and
+    // pressing any opens the first result).
+    monarch_game.id = id.clone();
     monarch_game.cover_url = cover_url;
     Ok(monarch_game)
 }

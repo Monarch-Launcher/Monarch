@@ -9,6 +9,8 @@ use monarch_core::{
     monarch_utils::{api::SearchSuggestion, monarch_state::MonarchState},
 };
 
+mod filter;
+use filter::FilterModal;
 mod update;
 mod view;
 
@@ -16,6 +18,7 @@ mod view;
 pub enum Message {
     SearchChanged(String),
     FiltersPressed,
+    FilterModal(filter::Message),
     PerformSearch,
     UpdateGames(Vec<MonarchGame>),
     SuggestionsLoaded {
@@ -42,6 +45,8 @@ pub struct SearchPage {
     is_searching: bool,
     dot_count: u8,
     tick_counter: u8,
+    search_filter: SearchFilter,
+    filter_modal: Option<FilterModal>,
 
     app_state: Arc<RwLock<MonarchState>>,
 }
@@ -61,10 +66,32 @@ impl SearchPage {
                 self.fetch_suggestions(value)
             }
             Message::FiltersPressed => {
-                // TODO: Show filters
+                self.filter_modal = Some(FilterModal::new(self.search_filter.clone()));
                 iced::Task::none()
             }
-            Message::PerformSearch => self.perform_search(SearchFilter::default()),
+            Message::FilterModal(modal_msg) => {
+                if let Some(modal) = &mut self.filter_modal {
+                    modal.update(modal_msg.clone());
+                    match modal_msg {
+                        filter::Message::Apply => {
+                            self.search_filter = modal.filter.clone();
+                            self.filter_modal = None;
+
+                            // Re-run the active search so the new filters take
+                            // effect on the request itself.
+                            if !self.search_value.trim().is_empty() {
+                                return self.perform_search(self.search_filter.clone());
+                            }
+                        }
+                        filter::Message::Cancel => {
+                            self.filter_modal = None;
+                        }
+                        _ => {}
+                    }
+                }
+                iced::Task::none()
+            }
+            Message::PerformSearch => self.perform_search(self.search_filter.clone()),
             Message::UpdateGames(games) => self.update_games(games),
             Message::SuggestionsLoaded {
                 request_id,
@@ -78,7 +105,7 @@ impl SearchPage {
             }
             Message::SuggestionPressed(name) => {
                 self.search_value = name;
-                self.perform_search(SearchFilter::default())
+                self.perform_search(self.search_filter.clone())
             }
             Message::GameImgLoaded => Task::none(),
             Message::GameCard(game_card_message) => {
@@ -117,6 +144,8 @@ impl Default for SearchPage {
             is_searching: false,
             dot_count: 0,
             tick_counter: 0,
+            search_filter: SearchFilter::default(),
+            filter_modal: None,
             app_state: Arc::new(RwLock::new(MonarchState::new())),
         }
     }

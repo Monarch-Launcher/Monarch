@@ -66,7 +66,7 @@ pub struct MonarchGame {
 impl MonarchGame {
     pub fn new(
         name: &str,
-        id: i32,
+        id: &str,
         store: &str,
         store_id: &str,
         store_url: &str,

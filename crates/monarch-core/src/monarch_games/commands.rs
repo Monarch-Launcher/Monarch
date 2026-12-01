@@ -40,14 +40,14 @@ use crate::monarch_utils::monarch_vdf::get_proton_versions;
 
 /// Search for games on Monarch, currently only support Steam search
 pub async fn search_games(
-    settings_handle: Arc<RwLock<Settings>>,
+    state_handle: Arc<RwLock<MonarchState>>,
     name: String,
     filter: SearchFilter,
 ) -> Vec<MonarchGame> {
     if filter.monarch {
         let client = MonarchClient::new();
         return match client
-            .search_games(settings_handle.clone(), &name, &filter)
+            .search_games(state_handle.clone(), &name, &filter)
             .await {
                 Ok(games) => games,
                 Err(e) => {
@@ -65,7 +65,7 @@ pub async fn search_games(
     if filter.steam_powered {
         let client = SteamClient::new();
         if let Ok(mut steam_games) = client
-            .search_games(settings_handle.clone(), &name, &filter)
+            .search_games(state_handle.clone(), &name, &filter)
             .await {
                 games.append(&mut steam_games);
         }
@@ -74,7 +74,7 @@ pub async fn search_games(
     if filter.egs {
         let client = EgsClient::new();
         if let Ok(mut egs_games) = client
-            .search_games(settings_handle, &name, &filter)
+            .search_games(state_handle, &name, &filter)
             .await {
                 games.append(&mut egs_games);
         }
