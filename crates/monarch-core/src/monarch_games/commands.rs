@@ -86,10 +86,9 @@ pub async fn search_games(
 /// Query the top search suggestions/autocomplete entries from
 /// monarch-launcher.com. Returns at most `limit` suggestions, in the order
 /// the API ranked them (best match first).
-pub async fn search_suggestions(name: String, limit: usize) -> Vec<SearchSuggestion> {
+pub async fn search_suggestions(name: String) -> Vec<SearchSuggestion> {
     match api::search_suggestion(&name).await {
-        Ok(mut suggestions) => {
-            suggestions.truncate(limit);
+        Ok(suggestions) => {
             suggestions
         }
         Err(e) => {

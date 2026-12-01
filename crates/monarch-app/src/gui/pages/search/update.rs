@@ -70,7 +70,7 @@ impl SearchPage {
                     return Vec::new();
                 }
 
-                monarch_games::commands::search_suggestions(query, 3).await
+                monarch_games::commands::search_suggestions(query).await
             },
             move |suggestions| Message::SuggestionsLoaded {
                 request_id,
