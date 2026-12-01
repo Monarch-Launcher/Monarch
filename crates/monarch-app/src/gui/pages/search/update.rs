@@ -49,9 +49,6 @@ impl SearchPage {
         )
     }
 
-    /// Queries the top 3 search suggestions for the given text, mirroring the
-    /// web client: keystrokes are debounced (150 ms) and stale responses are
-    /// dropped, so only the suggestions for the newest input are shown.
     pub fn fetch_suggestions(&mut self, query: String) -> Task<Message> {
         if query.trim().is_empty() {
             self.suggestions.clear();
