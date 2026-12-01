@@ -16,6 +16,7 @@ use crate::monarch_games::steam_client;
 use crate::monarch_games::stores::DownloadOptions;
 use crate::monarch_games::updates::{GameUpdateCheck, MonarchGameUpdate};
 use crate::monarch_library::{self, library};
+use crate::monarch_utils::api::{self, SearchSuggestion};
 use crate::monarch_utils::monarch_fs;
 use crate::monarch_utils::monarch_fs::path_exists;
 use crate::monarch_utils::monarch_game_downloader::MonarchDownloader;
@@ -80,6 +81,24 @@ pub async fn search_games(
     }
 
     games
+}
+
+/// Query the top search suggestions/autocomplete entries from
+/// monarch-launcher.com. Returns at most `limit` suggestions, in the order
+/// the API ranked them (best match first).
+pub async fn search_suggestions(name: String) -> Vec<SearchSuggestion> {
+    match api::search_suggestion(&name).await {
+        Ok(suggestions) => {
+            suggestions
+        }
+        Err(e) => {
+            error!(
+                "monarch_games::commands::search_suggestions() -> {}",
+                e.chain().map(|e| e.to_string()).collect::<String>()
+            );
+            vec![]
+        }
+    }
 }
 
 /// Manually refreshes the entire Monarch library, currently only supports Steam & Epic Games (kinda) still WIP

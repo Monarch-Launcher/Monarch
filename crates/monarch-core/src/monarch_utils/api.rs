@@ -8,6 +8,7 @@ use bytes::Bytes;
 
 use crate::{monarch_games::{monarchgame::{MonarchGame, StoreInfo}, stores::StoreEnum}, proto::generated::{GetStoresResponse, SearchGamesResponse, SearchSuggestionsResponse}};
 
+#[derive(Clone, Debug)]
 pub struct SearchSuggestion {
     pub name: String,
     pub id: String,

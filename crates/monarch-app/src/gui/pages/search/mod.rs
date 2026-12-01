@@ -1,11 +1,12 @@
 use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::{Element, Task};
 
 use crate::gui::components::gamecard;
 use monarch_core::{
     monarch_games::monarchgame::MonarchGame,
-    monarch_utils::monarch_state::MonarchState,
+    monarch_utils::{api::SearchSuggestion, monarch_state::MonarchState},
 };
 
 mod update;
@@ -17,6 +18,11 @@ pub enum Message {
     FiltersPressed,
     PerformSearch,
     UpdateGames(Vec<MonarchGame>),
+    SuggestionsLoaded {
+        request_id: u64,
+        suggestions: Vec<SearchSuggestion>,
+    },
+    SuggestionPressed(String),
     GameImgLoaded,
     GameCard(gamecard::GameCardMessage),
     OpenStoreDetails(Arc<RwLock<MonarchGame>>),
@@ -28,6 +34,10 @@ use monarch_core::monarch_games::stores::SearchFilter;
 
 pub struct SearchPage {
     search_value: String,
+    suggestions: Vec<SearchSuggestion>,
+    // Bumped on every keystroke so stale suggestion responses (from the
+    // debounced fetch) can be discarded.
+    suggestion_request_id: Arc<AtomicU64>,
     browser: GameBrowser,
     is_searching: bool,
     dot_count: u8,
@@ -47,8 +57,8 @@ impl SearchPage {
     pub fn update(&mut self, msg: Message) -> iced::Task<Message> {
         match msg {
             Message::SearchChanged(value) => {
-                self.search_value = value;
-                iced::Task::none()
+                self.search_value = value.clone();
+                self.fetch_suggestions(value)
             }
             Message::FiltersPressed => {
                 // TODO: Show filters
@@ -56,6 +66,20 @@ impl SearchPage {
             }
             Message::PerformSearch => self.perform_search(SearchFilter::default()),
             Message::UpdateGames(games) => self.update_games(games),
+            Message::SuggestionsLoaded {
+                request_id,
+                suggestions,
+            } => {
+                // Only apply suggestions that match the latest keystroke.
+                if self.suggestion_request_id.load(Ordering::SeqCst) == request_id {
+                    self.suggestions = suggestions;
+                }
+                Task::none()
+            }
+            Message::SuggestionPressed(name) => {
+                self.search_value = name;
+                self.perform_search(SearchFilter::default())
+            }
             Message::GameImgLoaded => Task::none(),
             Message::GameCard(game_card_message) => {
                 if let gamecard::GameCardMessage::GamePressed(id) = &game_card_message {
@@ -87,6 +111,8 @@ impl Default for SearchPage {
     fn default() -> Self {
         Self {
             search_value: String::new(),
+            suggestions: Vec::new(),
+            suggestion_request_id: Arc::new(AtomicU64::new(0)),
             browser: GameBrowser::default(),
             is_searching: false,
             dot_count: 0,
