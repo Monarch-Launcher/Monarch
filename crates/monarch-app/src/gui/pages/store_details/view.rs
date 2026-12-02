@@ -1,6 +1,6 @@
 use iced::{
     alignment,
-    widget::{column, container, image, row, scrollable, stack, text},
+    widget::{column, container, image, row, scrollable, stack, svg, text},
     Color, Element, Length, Theme,
 };
 use monarch_core::monarch_games::stores::StoreEnum;
@@ -8,11 +8,10 @@ use tracing::error;
 
 use crate::gui::{
     components::common::{
-        artwork_background::artwork_backdrop, icon_button, secondary_button, store_button,
-        store_page_button,
+        artwork_background::artwork_backdrop, icon_button, secondary_button, store_action_button,
     },
     pages::store_details::{Message, StoreDetailsPage},
-    resources::{ARROW_BACK, EPIC, GOG, ITCH, MONARCH, STEAM},
+    resources::{ARROW_BACK, DOWNLOAD, EPIC, EXTERNAL_LINK, GOG, ITCH, MONARCH, STEAM},
     show_error,
 };
 
@@ -149,30 +148,42 @@ impl StoreDetailsPage {
                     game.stores
                         .iter()
                         .map(|store| {
-                            let dl_btn = store_button(
-                                &format!("Download from {}", store.name.display_name()),
+                            // Card header: store logo + name.
+                            let header = row![
+                                svg(store_logo(&store.name))
+                                    .width(24)
+                                    .height(24)
+                                    .style(|_theme: &Theme, _status| iced::widget::svg::Style {
+                                        color: Some(Color::WHITE),
+                                    }),
+                                text(store.name.display_name())
+                                    .size(20)
+                                    .color(Color::WHITE)
+                                    .font(crate::gui::styles::fonts::SEMIBOLD),
+                            ]
+                            .spacing(10)
+                            .align_y(alignment::Vertical::Center);
+
+                            let dl_btn = store_action_button(
+                                "Download",
+                                DOWNLOAD.clone(),
                                 Some(Message::DownloadGame(self.game.as_ref().unwrap().clone())),
                             );
 
-                            // Store page button: store logo + name + redirect
-                            // icon. Opens the store's page in the webview modal.
+                            // Store website button: opens the store's page in
+                            // the webview modal.
                             let page_btn = if store.store_url.is_empty() {
                                 container(iced::widget::Space::new())
                             } else {
-                                container(store_page_button(
-                                    &store.name.display_name(),
-                                    store_logo(&store.name),
+                                container(store_action_button(
+                                    "Store Website",
+                                    EXTERNAL_LINK.clone(),
                                     Some(Message::OpenStorePage(store.store_url.clone())),
                                 ))
                             };
 
                             container(
-                                row![
-                                    dl_btn,
-                                    page_btn,
-                                ]
-                                .spacing(15)
-                                .align_y(alignment::Vertical::Center),
+                                column![header, row![dl_btn, page_btn].spacing(10)].spacing(10),
                             )
                             .width(Length::Fill)
                             .padding(15)

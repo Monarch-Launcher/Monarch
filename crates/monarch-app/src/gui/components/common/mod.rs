@@ -118,27 +118,15 @@ where
         .into()
 }
 
-pub fn store_button<'a, Message>(
+/// A label + icon action button styled like the library's refresh button: a
+/// transparent button (`styles::button::transparent`) whose Monarch orange ink
+/// sits on a translucent orange highlight and flips to black while hovered or
+/// pressed. The label picks that behaviour up for free through the button
+/// style's `text_color`; the icon mirrors it through `svg::Status`, the same
+/// way `icon_button` and `other_primary_button` do.
+pub fn store_action_button<'a, Message>(
     label: &str,
-    on_press: Option<Message>,
-) -> Element<'a, Message, Theme>
-where
-    Message: Clone + 'a,
-{
-    button(Text::new(label.to_owned()).align_x(alignment::Horizontal::Center))
-        .on_press_maybe(on_press)
-        .style(styles::button::scanner)
-        .padding(10)
-        .into()
-}
-
-/// Opens the store's own page: shows the store logo, its name and a redirect
-/// icon. Uses the app's `secondary` button style (dark outlined button, like
-/// "View on ProtonDB"), so it stands apart from the orange Download buttons:
-/// icons render white and pick up the Monarch orange accent on hover.
-pub fn store_page_button<'a, Message>(
-    store_name: &str,
-    logo: svg::Handle,
+    icon: svg::Handle,
     on_press: Option<Message>,
 ) -> Element<'a, Message, Theme>
 where
@@ -146,35 +134,24 @@ where
 {
     button(
         row![
-            svg(logo)
-                .width(18)
-                .height(18)
-                .style(move |_theme: &Theme, status| iced::widget::svg::Style {
+            svg(icon)
+                .width(20)
+                .height(20)
+                .content_fit(iced::ContentFit::ScaleDown)
+                .style(|_theme: &Theme, status| iced::widget::svg::Style {
                     color: Some(if status == iced::widget::svg::Status::Hovered {
-                        Color::from_rgb8(255, 127, 0)
+                        Color::BLACK
                     } else {
-                        Color::WHITE
+                        Color::from_rgb8(255, 127, 0)
                     }),
                 }),
-            Text::new(store_name.to_owned())
-                .align_x(alignment::Horizontal::Center)
-                .size(16),
-            svg(crate::gui::resources::EXTERNAL_LINK.clone())
-                .width(16)
-                .height(16)
-                .style(move |_theme: &Theme, status| iced::widget::svg::Style {
-                    color: Some(if status == iced::widget::svg::Status::Hovered {
-                        Color::from_rgb8(255, 127, 0)
-                    } else {
-                        Color::WHITE
-                    }),
-                }),
+            Text::new(label.to_owned()).size(16),
         ]
         .spacing(10)
         .align_y(alignment::Vertical::Center),
     )
     .on_press_maybe(on_press)
-    .style(styles::button::secondary)
+    .style(styles::button::transparent)
     .padding(10)
     .into()
 }

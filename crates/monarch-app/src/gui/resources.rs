@@ -34,9 +34,20 @@ fn svg_source_with_intrinsic_size(src: &str, size: u32) -> String {
 
     for name in ["width", "height"] {
         let pattern = format!("{name}=\"");
-        if let Some(idx) = tag.find(&pattern) {
-            // Rewrite the root attribute; nested element attributes (e.g. a
-            // child's `width="2"`) live outside the root tag and are untouched.
+        // Only rewrite an actual attribute of the root tag: the match must
+        // start at a word boundary, otherwise `width="` also matches inside
+        // `stroke-width="..."` and rewrites that instead (which blotted the
+        // external-link icon into a filled square). Nested element attributes
+        // (e.g. a child's `width="2"`) live outside the root tag and are
+        // untouched either way.
+        let idx = tag.match_indices(&pattern).find_map(|(idx, _)| {
+            if idx == 0 || tag.as_bytes()[idx - 1].is_ascii_whitespace() {
+                Some(idx)
+            } else {
+                None
+            }
+        });
+        if let Some(idx) = idx {
             let rest = &tag[idx + pattern.len()..];
             if let Some(end) = rest.find('"') {
                 tag = format!("{}{name}=\"{value}\"{}", &tag[..idx], &rest[end + 1..]);
