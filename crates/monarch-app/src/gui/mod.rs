@@ -561,8 +561,17 @@ impl App {
                             .to_string();
                         }
 
+                        // Artwork already on disk from a previous download:
+                        // swap it in right away instead of re-downloading.
                         if std::path::Path::new(&game.artwork_path).exists() {
-                            return props_task;
+                            return iced::Task::batch(vec![
+                                props_task,
+                                iced::Task::done(AppMessage::Page(
+                                    pages::Message::StoreDetails(
+                                        pages::store_details::Message::ArtworkDownloaded(true),
+                                    ),
+                                )),
+                            ]);
                         }
                     }
                     Err(e) => {
@@ -579,15 +588,19 @@ impl App {
 
                 let artwork_task = iced::Task::perform(
                     async move {
-                        let _ = monarch_core::monarch_games::commands::download_artwork(
+                        // Only report success when the artwork actually made
+                        // it to disk; the cover stays as the backdrop
+                        // otherwise.
+                        monarch_core::monarch_games::commands::download_artwork(
                             settings_handle_clone,
                             game_handle_clone,
                         )
-                        .await;
+                        .await
+                        .is_ok()
                     },
-                    |_| {
+                    |downloaded| {
                         AppMessage::Page(pages::Message::StoreDetails(
-                            pages::store_details::Message::ArtworkDownloaded,
+                            pages::store_details::Message::ArtworkDownloaded(downloaded),
                         ))
                     },
                 );

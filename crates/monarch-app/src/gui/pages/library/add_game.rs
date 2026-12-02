@@ -124,19 +124,12 @@ impl AddGameModal {
                 self.is_searching = true;
                 let query = self.search_query.clone();
 
-                let settings_handle = match self.app_state.read() {
-                    Ok(state) => state.get_settings_ptr(),
-                    Err(e) => {
-                        error!("AddGameModal::update() Failed to acquire read lock on state_handle! | Err: {e}");
-                        show_error("Failed to search for games!");
-                        return Task::none();
-                    }
-                };
+                let state_handle = self.app_state.clone();
 
                 Task::perform(
                     async move {
                         monarch_core::monarch_games::commands::search_games(
-                            settings_handle,
+                            state_handle,
                             query,
                             SearchFilter::default(),
                         )

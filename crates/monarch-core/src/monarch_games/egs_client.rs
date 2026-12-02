@@ -35,13 +35,20 @@ pub struct EgsClient {
 impl StoreType for EgsClient {
     async fn search_games(
         &self,
-        settings_handle: Arc<RwLock<Settings>>,
+        state_handle: Arc<RwLock<MonarchState>>,
         name: &str,
         _filter: &SearchFilter,
     ) -> Result<Vec<MonarchGame>> {
         let mut games: Vec<MonarchGame> = monarch_utils::api::search_games(SearchParams { name: Some(name.to_string()), id: None, store: None, store_id: None, limit: 30 })
             .await
             .with_context(|| "egs_client::search_games() -> ")?;
+
+        let settings_handle = match state_handle.read() {
+            Ok(state) => state.get_settings_ptr(),
+            Err(e) => {
+                bail!("egs_client::search_games() Failed to acquire read lock on state_handle! | Err: {e}")
+            }
+        };
 
         for game in games.iter_mut() {
             let cover_path = String::from(

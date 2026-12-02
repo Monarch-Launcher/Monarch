@@ -2,6 +2,7 @@ use super::super::monarchgame::MonarchGame;
 use crate::monarch_games::steam_client::parse_steam_ids;
 use crate::monarch_utils::monarch_fs::{self, get_monarch_home};
 use crate::monarch_utils::monarch_settings::Settings;
+use crate::monarch_utils::monarch_state::MonarchState;
 use crate::monarch_utils::monarch_terminal::spawn_terminal;
 use crate::monarch_utils::{
     monarch_fs::{create_dir, get_unix_home, path_exists},
@@ -218,7 +219,7 @@ pub fn steam_is_installed() -> bool {
 }
 
 /// Finds local steam library installed on current system
-pub async fn get_library(settings_handle: Arc<RwLock<Settings>>) -> Vec<MonarchGame> {
+pub async fn get_library(state_handle: Arc<RwLock<MonarchState>>) -> Vec<MonarchGame> {
     if !steam_is_installed() {
         info!("Steam not installed! Skipping...");
         return Vec::new();
@@ -243,7 +244,7 @@ pub async fn get_library(settings_handle: Arc<RwLock<Settings>>) -> Vec<MonarchG
     };
 
     if !found_games.is_empty() {
-        games = parse_steam_ids(settings_handle, &found_games, false, true).await;
+        games = parse_steam_ids(state_handle, &found_games, false, true).await;
     }
 
     games

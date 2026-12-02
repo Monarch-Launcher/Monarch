@@ -7,6 +7,8 @@ use crate::gui::pages::search::{Message, SearchPage};
 
 impl SearchPage {
     pub fn content_view(&self) -> Element<'_, Message> {
+        let modal_active = self.filter_modal.is_some();
+
         let search_input = text_input("Search for games ...", &self.search_value)
             .on_input(Message::SearchChanged)
             .on_submit(Message::PerformSearch)
@@ -15,10 +17,16 @@ impl SearchPage {
             .width(Length::Fixed(600.0))
             .size(20);
 
-        let filters_button = button(text("Filters").align_x(alignment::Horizontal::Center))
-            .on_press(Message::FiltersPressed)
-            .padding(10)
-            .style(crate::gui::styles::header::button);
+        let filters_button = if modal_active {
+            button(text("Filters").align_x(alignment::Horizontal::Center))
+                .padding(10)
+                .style(crate::gui::styles::header::button)
+        } else {
+            button(text("Filters").align_x(alignment::Horizontal::Center))
+                .on_press(Message::FiltersPressed)
+                .padding(10)
+                .style(crate::gui::styles::header::button)
+        };
 
         let search_bar = row![search_input, filters_button]
             .spacing(15)
@@ -69,10 +77,10 @@ impl SearchPage {
             .align_y(alignment::Vertical::Center)
             .into()
         } else {
-            self.browser.view(true).map(Message::GameCard)
+            self.browser.view(!modal_active).map(Message::GameCard)
         };
 
-        let content = container(
+        let base_content = container(
             column![
                 container(search_area)
                     .padding(30)
@@ -85,6 +93,10 @@ impl SearchPage {
         .width(Length::Fill)
         .height(Length::Fill);
 
-        content.into()
+        if let Some(modal) = &self.filter_modal {
+            iced::widget::stack![base_content, modal.view().map(Message::FilterModal)].into()
+        } else {
+            base_content.into()
+        }
     }
 }

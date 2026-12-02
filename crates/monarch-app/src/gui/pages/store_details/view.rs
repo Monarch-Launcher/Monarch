@@ -24,9 +24,13 @@ impl StoreDetailsPage {
 
         match self.game.as_ref().unwrap().read() {
             Ok(game) => {
-                // Determine background image with fallback logic
+                // Determine background image with fallback logic. The artwork
+                // only replaces the cover once its file actually exists on
+                // disk; a failed download keeps the cover as the backdrop.
+                let artwork_available = !game.artwork_path.is_empty()
+                    && std::path::Path::new(&game.artwork_path).exists();
                 let background_image: Element<'_, Message> =
-                    if self.artwork_loaded && !game.artwork_path.is_empty() {
+                    if self.artwork_loaded && artwork_available {
                         artwork_backdrop(&game.artwork_path)
                     } else if !game.cover_path.is_empty() {
                         container(

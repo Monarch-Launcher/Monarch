@@ -5,6 +5,7 @@
 use anyhow::{Context, Result, bail};
 use prost::Message;
 use bytes::Bytes;
+use tracing::debug;
 
 use crate::{monarch_games::{monarchgame::{MonarchGame, StoreInfo}, stores::StoreEnum}, proto::generated::{GetStoresResponse, SearchGamesResponse, SearchSuggestionsResponse}};
 
@@ -102,6 +103,8 @@ pub async fn get_metadata(id: &str) -> Result<()> {
 async fn perform_search_query(path: &str, query: &[(&str, &str)]) -> Result<Bytes> {
     let url = format!("{}{}", std::env!("MONARCH_URL"), path);
     let client = reqwest::Client::new();
+
+    debug!("Performing search: {} \nQuery:{:?}", url, query);
 
     let response = client.get(&url)
         .query(query)

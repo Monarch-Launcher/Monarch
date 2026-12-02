@@ -20,7 +20,7 @@ pub enum Message {
     DownloadGame(Arc<RwLock<MonarchGame>>),
     DownloadModalMessage(download_modal::Message),
     OpenStorePage(String),
-    ArtworkDownloaded,
+    ArtworkDownloaded(bool),
     PropertiesLoaded,
 }
 
@@ -121,8 +121,10 @@ impl StoreDetailsPage {
             }
             Message::DownloadModalMessage(m) => self.handle_download_modal_message(m),
             Message::OpenStorePage(url) => self.open_store_page(&url),
-            Message::ArtworkDownloaded => {
-                self.artwork_loaded = true;
+            Message::ArtworkDownloaded(downloaded) => {
+                // Only swap the cover for the artwork once it is actually on
+                // disk; a failed download keeps the cover as the backdrop.
+                self.artwork_loaded = downloaded;
                 iced::Task::none()
             }
             Message::PropertiesLoaded => {
