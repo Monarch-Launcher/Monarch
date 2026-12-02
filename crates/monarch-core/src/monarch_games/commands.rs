@@ -101,6 +101,39 @@ pub async fn search_suggestions(name: String) -> Vec<SearchSuggestion> {
     }
 }
 
+/// Fetches the storefronts a game is available at from monarch-launcher.com
+/// and updates the game handle with the result. On failure the stores already
+/// present on the game are kept.
+pub async fn get_game_stores(game_handle: Arc<RwLock<MonarchGame>>) {
+    // Clone the game to hold across .awaits
+    let game_clone: MonarchGame = match game_handle.read() {
+        Ok(game) => game.clone(),
+        Err(e) => {
+            error!("monarch_games::commands::get_game_stores() Failed to acquire read lock on game_handle! | Err: {e}");
+            return;
+        }
+    };
+
+    match api::get_stores(&game_clone.id).await {
+        Ok(stores) => {
+            match game_handle.write() {
+                Ok(mut game) => {
+                    game.stores = stores;
+                }
+                Err(e) => {
+                    error!("monarch_games::commands::get_game_stores() Failed to acquire write lock on game_handle! | Err: {e}");
+                }
+            }
+        }
+        Err(e) => {
+            error!(
+                "monarch_games::commands::get_game_stores() -> {}",
+                e.chain().map(|e| e.to_string()).collect::<String>()
+            );
+        }
+    }
+}
+
 /// Manually refreshes the entire Monarch library, currently only supports Steam & Epic Games (kinda) still WIP
 pub async fn refresh_library(state_handle: Arc<RwLock<MonarchState>>) -> Result<(), String> {
     if let Err(e) = monarch_client::refresh_library(state_handle).await {

@@ -3,16 +3,31 @@ use iced::{
     widget::{column, container, image, row, scrollable, stack, text},
     Color, Element, Length, Theme,
 };
+use monarch_core::monarch_games::stores::StoreEnum;
 use tracing::error;
 
 use crate::gui::{
     components::common::{
         artwork_background::artwork_backdrop, icon_button, secondary_button, store_button,
+        store_page_button,
     },
     pages::store_details::{Message, StoreDetailsPage},
-    resources::ARROW_BACK,
+    resources::{ARROW_BACK, EPIC, GOG, ITCH, MONARCH, STEAM},
     show_error,
 };
+
+/// Returns the bundled logo SVG for a storefront.
+fn store_logo(store: &StoreEnum) -> iced::widget::svg::Handle {
+    match store {
+        StoreEnum::Monarch => MONARCH.clone(),
+        StoreEnum::Steam => STEAM.clone(),
+        StoreEnum::EpicGames => EPIC.clone(),
+        StoreEnum::GOG => GOG.clone(),
+        StoreEnum::Itch => ITCH.clone(),
+        // No dedicated logo for unknown stores; fall back to the Monarch one.
+        StoreEnum::Other(_) => MONARCH.clone(),
+    }
+}
 
 impl StoreDetailsPage {
     pub fn view_store_details(&self) -> Element<'_, Message> {
@@ -130,33 +145,31 @@ impl StoreDetailsPage {
                     .color(Color::WHITE)
                     .font(crate::gui::styles::fonts::BOLD);
 
-                let stores_list = column(
+                let mut stores_list = column(
                     game.stores
                         .iter()
                         .map(|store| {
                             let dl_btn = store_button(
-                                &format!("Download from {}", store.name),
+                                &format!("Download from {}", store.name.display_name()),
                                 Some(Message::DownloadGame(self.game.as_ref().unwrap().clone())),
                             );
 
-                            // Add external store page button if url exists
-                            let ext_btn = if store.store_url.is_empty() {
+                            // Store page button: store logo + name + redirect
+                            // icon. Opens the store's page in the webview modal.
+                            let page_btn = if store.store_url.is_empty() {
                                 container(iced::widget::Space::new())
                             } else {
-                                container(store_button(
-                                    "External Page",
+                                container(store_page_button(
+                                    &store.name.display_name(),
+                                    store_logo(&store.name),
                                     Some(Message::OpenStorePage(store.store_url.clone())),
                                 ))
                             };
 
                             container(
                                 row![
-                                    text(store.name.to_string())
-                                        .size(18)
-                                        .color(Color::from_rgb8(220, 220, 220))
-                                        .width(Length::Fixed(150.0)),
                                     dl_btn,
-                                    ext_btn,
+                                    page_btn,
                                 ]
                                 .spacing(15)
                                 .align_y(alignment::Vertical::Center),
@@ -177,6 +190,16 @@ impl StoreDetailsPage {
                         .collect::<Vec<Element<'_, Message>>>(),
                 )
                 .spacing(10);
+
+                // The storefronts are refreshed through the API every time the
+                // page opens; show a note while that request is in flight.
+                if self.stores_loading {
+                    stores_list = stores_list.push(
+                        row![text("Updating available stores...")
+                            .size(15)
+                            .color(Color::from_rgb8(160, 160, 160))],
+                    );
+                }
 
                 let stores_panel = column![stores_title, stores_list].spacing(15);
 

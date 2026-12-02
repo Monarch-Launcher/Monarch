@@ -20,7 +20,9 @@ use tracing::{debug, error, info};
 use crate::gui::{
     components::{
         header::{self, Header},
+        modal::webview_modal,
         terminal::TermInstance,
+        webview,
     },
     pages::{
         download::DownloadPage,
@@ -56,6 +58,7 @@ pub enum AppMessage {
     CloseTerminal(Id),
     CloseWindow(Id),
     Terminal(iced_term::Event),
+    WebViewModal(webview_modal::Message),
     OpenTerminalRaw(
         String,
         HashMap<String, String>,
@@ -110,6 +113,7 @@ pub struct App {
 
     active_terminals: HashMap<Id, TermInstance>,
     active_modal: Option<ModalState>,
+    webview_modal: webview_modal::WebviewModal,
 
     settings: Arc<RwLock<Settings>>, // Shared pointer to the one true Settings held by MonarchState
     _state: Arc<RwLock<MonarchState>>, // Moving monarch state from a singleton to an app state as single source of truth
@@ -177,6 +181,11 @@ impl App {
         let download_page: DownloadPage =
             DownloadPage::new(state_handle.clone(), downloader_handle.clone());
 
+        let webview_modal: webview_modal::WebviewModal =
+            webview_modal::WebviewModal::new(id, settings_handle.clone())
+                .expect("App::new() Failed to create WebviewModal!")
+                .0;
+
         debug!(
             "Initialised with MONARCH_STATE: {:?}",
             state_handle.read().unwrap()
@@ -207,6 +216,7 @@ impl App {
             download_page: download_page,
             active_terminals: HashMap::new(),
             active_modal: None,
+            webview_modal,
             settings: settings_handle,
             _state: state_handle,
             downloader: downloader_handle,
@@ -215,6 +225,11 @@ impl App {
     }
 
     pub fn run() {
+        // Force X11/XWayland and initialise GTK before the iced event loop is
+        // created, so wry's WebKitGTK backend can embed into the window.
+        #[cfg(target_os = "linux")]
+        webview::init_platform();
+
         let mut daemon = iced::daemon(
             || {
                 let (sender, receiver) = futures::channel::mpsc::unbounded();
@@ -275,6 +290,17 @@ impl App {
     fn subscription(&self) -> iced::Subscription<AppMessage> {
         // Terminal subscriptions
         let mut subscriptions: Vec<Subscription<AppMessage>> = Vec::new();
+
+        // Pump the GTK main loop while the webview is active, so WebKitGTK
+        // processes its events alongside iced's winit event loop.
+        #[cfg(target_os = "linux")]
+        if self.webview_modal.is_open && self.webview_modal.active_webview.is_some() {
+            subscriptions.push(
+                iced::time::every(std::time::Duration::from_millis(16)).map(|_| {
+                    AppMessage::WebViewModal(webview_modal::Message::Tick)
+                }),
+            );
+        }
 
         if !self.active_terminals.is_empty() {
             subscriptions.push(Subscription::batch(
@@ -350,6 +376,12 @@ impl App {
                 AppMessage::Page(pages::Message::Download(pages::download::Message::Tick))
             }),
         );
+        // Keep the webview modal's window size (and native webview bounds) in
+        // sync with the main window.
+        subscriptions.push(iced::window::resize_events().map(|(id, size)| {
+            AppMessage::WebViewModal(webview_modal::Message::WindowResized(id, size))
+        }));
+
         subscriptions.push(Self::external_subscription());
 
         iced::Subscription::batch(subscriptions)
@@ -512,6 +544,11 @@ impl App {
                         self.active_tab = self.previous_tab;
                         iced::Task::none()
                     }
+                    // Open the store's page inside the in-app webview modal.
+                    pages::store_details::Message::OpenStorePage(url) => self
+                        .webview_modal
+                        .open(url)
+                        .map(AppMessage::WebViewModal),
                     _ => self
                         .store_details_page
                         .update(msg)
@@ -616,6 +653,10 @@ impl App {
                     .values_mut()
                     .map(|term| term.update(event.clone())),
             ),
+            AppMessage::WebViewModal(msg) => self
+                .webview_modal
+                .update(msg)
+                .map(AppMessage::WebViewModal),
             AppMessage::OpenTerminalRaw(command, env, workdir, tx) => {
                 let settings = window::Settings {
                     decorations: true,
@@ -718,6 +759,20 @@ impl App {
             .width(Fill)
             .height(Fill)
             .into();
+
+        // In-app webview modal (e.g. a store's own page). The native webview
+        // draws itself over the window, the modal view provides the toolbar.
+        let app_content: Element<'_, AppMessage> = if self.webview_modal.is_open {
+            iced::widget::stack![
+                app_content,
+                self.webview_modal.view().map(AppMessage::WebViewModal)
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into()
+        } else {
+            app_content
+        };
 
         let Some(modal_state) = &self.active_modal else {
             return app_content;

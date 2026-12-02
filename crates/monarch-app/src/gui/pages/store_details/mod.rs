@@ -22,11 +22,15 @@ pub enum Message {
     OpenStorePage(String),
     ArtworkDownloaded,
     PropertiesLoaded,
+    StoresLoaded,
 }
 
 pub struct StoreDetailsPage {
     game: Option<Arc<RwLock<MonarchGame>>>,
     pub artwork_loaded: bool,
+    /// True while the available storefronts are being fetched from
+    /// monarch-launcher.com.
+    pub stores_loading: bool,
     pub download_modal: Option<download_modal::DownloadModal>,
 
     app_state: Arc<RwLock<MonarchState>>,
@@ -41,6 +45,7 @@ impl StoreDetailsPage {
         Self {
             game: None,
             artwork_loaded: false,
+            stores_loading: false,
             download_modal: None,
 
             app_state: state_handle,
@@ -52,10 +57,11 @@ impl StoreDetailsPage {
         self.game = Some(game.clone());
         self.artwork_loaded = false;
         self.download_modal = None;
+        self.stores_loading = true;
 
         let game_handle_clone = game.clone();
         let state_handle_clone = self.app_state.clone();
-        iced::Task::perform(
+        let props_task = iced::Task::perform(
             async move {
                 let has_props = match game_handle_clone.read() {
                     Ok(game) => game.has_properties(),
@@ -74,7 +80,19 @@ impl StoreDetailsPage {
                 }
             },
             |_| Message::PropertiesLoaded,
-        )
+        );
+
+        // Fetch the storefronts the game is available at from
+        // monarch-launcher.com every time the page is opened.
+        let stores_handle_clone = game.clone();
+        let stores_task = iced::Task::perform(
+            async move {
+                monarch_core::monarch_games::commands::get_game_stores(stores_handle_clone).await;
+            },
+            |_| Message::StoresLoaded,
+        );
+
+        iced::Task::batch(vec![props_task, stores_task])
     }
 
     pub fn update(&mut self, msg: Message) -> iced::Task<Message> {
@@ -123,6 +141,10 @@ impl StoreDetailsPage {
             Message::OpenStorePage(url) => self.open_store_page(&url),
             Message::ArtworkDownloaded => {
                 self.artwork_loaded = true;
+                iced::Task::none()
+            }
+            Message::StoresLoaded => {
+                self.stores_loading = false;
                 iced::Task::none()
             }
             Message::PropertiesLoaded => {

@@ -95,6 +95,19 @@ pub struct DownloadOptions {
 }
 
 impl StoreEnum {
+    /// Human friendly store name for the UI, e.g. "Epic Games" instead of
+    /// the raw API identifier "epicgames".
+    pub fn display_name(&self) -> String {
+        match self {
+            StoreEnum::Monarch => "Monarch".to_string(),
+            StoreEnum::Steam => "Steam".to_string(),
+            StoreEnum::EpicGames => "Epic Games".to_string(),
+            StoreEnum::GOG => "GOG".to_string(),
+            StoreEnum::Itch => "itch.io".to_string(),
+            StoreEnum::Other(name) => name.clone(),
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             StoreEnum::Monarch => "monarch",

@@ -168,6 +168,12 @@ pub static ARROW_BACK: LazyLock<svg::Handle> = LazyLock::new(|| {
     )
 });
 
+/// External link / redirect icon, shown on "open store page" buttons and in
+/// the webview modal toolbar.
+pub static EXTERNAL_LINK: LazyLock<svg::Handle> = LazyLock::new(|| {
+    svg_with_intrinsic_size(include_bytes!("../../icons/Actions/external-link.svg"), 20)
+});
+
 pub static EDIT: LazyLock<svg::Handle> = LazyLock::new(|| {
     svg_with_intrinsic_size(
         include_bytes!("../../icons/Actions/edit-pencil-svgrepo-com.svg"),

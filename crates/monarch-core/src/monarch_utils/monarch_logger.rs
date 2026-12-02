@@ -20,9 +20,9 @@ pub fn init_logger() {
         Ok(f) => f,
         Err(_) => {
             if cfg!(debug_assertions) {
-                tracing_subscriber::EnvFilter::new("info,monarch=debug")
+                tracing_subscriber::EnvFilter::new("info,monarch=debug,wgpu_hal=error")
             } else {
-                tracing_subscriber::EnvFilter::new("info")
+                tracing_subscriber::EnvFilter::new("info,wgpu_hal=error")
             }
         }
     };

@@ -132,6 +132,53 @@ where
         .into()
 }
 
+/// Opens the store's own page: shows the store logo, its name and a redirect
+/// icon. Uses the app's `secondary` button style (dark outlined button, like
+/// "View on ProtonDB"), so it stands apart from the orange Download buttons:
+/// icons render white and pick up the Monarch orange accent on hover.
+pub fn store_page_button<'a, Message>(
+    store_name: &str,
+    logo: svg::Handle,
+    on_press: Option<Message>,
+) -> Element<'a, Message, Theme>
+where
+    Message: Clone + 'a,
+{
+    button(
+        row![
+            svg(logo)
+                .width(18)
+                .height(18)
+                .style(move |_theme: &Theme, status| iced::widget::svg::Style {
+                    color: Some(if status == iced::widget::svg::Status::Hovered {
+                        Color::from_rgb8(255, 127, 0)
+                    } else {
+                        Color::WHITE
+                    }),
+                }),
+            Text::new(store_name.to_owned())
+                .align_x(alignment::Horizontal::Center)
+                .size(16),
+            svg(crate::gui::resources::EXTERNAL_LINK.clone())
+                .width(16)
+                .height(16)
+                .style(move |_theme: &Theme, status| iced::widget::svg::Style {
+                    color: Some(if status == iced::widget::svg::Status::Hovered {
+                        Color::from_rgb8(255, 127, 0)
+                    } else {
+                        Color::WHITE
+                    }),
+                }),
+        ]
+        .spacing(10)
+        .align_y(alignment::Vertical::Center),
+    )
+    .on_press_maybe(on_press)
+    .style(styles::button::secondary)
+    .padding(10)
+    .into()
+}
+
 pub fn _text_button<'a, Message>(
     label: &str,
     on_press: Option<Message>,

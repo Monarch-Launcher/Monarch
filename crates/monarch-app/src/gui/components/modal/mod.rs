@@ -4,6 +4,7 @@ use iced::{alignment, Element, Length, Theme};
 use crate::gui::styles;
 
 pub mod download_modal;
+pub mod webview_modal;
 
 pub struct Modal<'a, Message> {
     title: String,
