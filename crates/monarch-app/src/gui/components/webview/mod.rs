@@ -158,6 +158,8 @@ pub fn init_platform() {
         );
     }
 
+    std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+
     let _ = gtk::init();
 }
 
